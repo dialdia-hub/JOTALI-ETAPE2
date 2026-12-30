@@ -7,7 +7,7 @@ html {
 }
 
 body {
-  @apply bg-white text-anthracite antialiased;
+  @apply bg-[#F4F7F5] text-anthracite antialiased;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 

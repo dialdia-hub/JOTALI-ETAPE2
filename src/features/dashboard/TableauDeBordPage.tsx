@@ -149,11 +149,11 @@ export default function TableauDeBordPage() {
       {/* 3 cartes KPIs */}
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-2xl bg-nuit p-4 text-white">
-          <p className="text-xs font-medium text-slate-300">Encaissé ce mois</p>
+          <p className="text-xs font-medium text-emerald-100">Encaissé ce mois</p>
           <p className="mt-1.5 text-xl font-bold tracking-tight">
             {chargement ? '…' : formaterFcfa(encaisseCeMois)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="mt-1 text-[11px] text-emerald-200/80">
             {encaissementsMois.length} versement{encaissementsMois.length > 1 ? 's' : ''} réel{encaissementsMois.length > 1 ? 's' : ''}
           </p>
         </div>

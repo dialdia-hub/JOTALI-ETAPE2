@@ -213,10 +213,10 @@ export default function BilanPage() {
           {/* 3 KPIs mensuels */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl bg-nuit p-4 text-white">
-              <p className="text-xs font-medium text-slate-300">Total facturé</p>
+              <p className="text-xs font-medium text-emerald-100">Total facturé</p>
               <p className="mt-1 text-xl font-extrabold">{formaterFcfa(totalFacture)}</p>
             </div>
-            <div className="card border-cobalt/30 bg-blue-50/40">
+            <div className="card border-cobalt/30 bg-emerald-50/40">
               <p className="text-xs font-medium text-cobalt">Total encaissé</p>
               <p className="mt-1 text-xl font-extrabold text-nuit">{formaterFcfa(totalEncaisse)}</p>
             </div>

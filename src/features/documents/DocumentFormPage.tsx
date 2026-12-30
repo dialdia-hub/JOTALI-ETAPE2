@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../auth/AuthContext';
 import { useEntreprise } from '../entreprise/EntrepriseContext';
-import { calculerLignes, formaterFcfa } from '../../lib/format';
+import { calculerLignes, formaterFcfa, genererCodePublic } from '../../lib/format';
 import type { ArticleCatalogue, Client, Document, LigneItem } from '../../lib/types';
 import BandeauAbonnement from '../abonnement/BandeauAbonnement';
 import BadgePlanBusiness from '../abonnement/BadgePlanBusiness';
@@ -155,7 +155,11 @@ export default function DocumentFormPage() {
     if (id) {
       res = await supabase.from('documents').update(payload).eq('id', id).eq('user_id', session.user.id).select().single();
     } else {
-      res = await supabase.from('documents').insert({ ...payload, user_id: session.user.id }).select().single();
+      res = await supabase
+        .from('documents')
+        .insert({ ...payload, user_id: session.user.id, code_public: genererCodePublic(6) })
+        .select()
+        .single();
     }
     setOccupe(false);
     if (res.error) {
@@ -261,7 +265,7 @@ export default function DocumentFormPage() {
                 <button
                   type="button"
                   onClick={() => setCatalogueOuvert(true)}
-                  className="rounded-lg border border-cobalt/30 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-cobalt transition-colors hover:bg-blue-100"
+                  className="rounded-lg border border-cobalt/30 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-cobalt transition-colors hover:bg-emerald-100"
                 >
                   + Depuis le catalogue
                 </button>
@@ -347,7 +351,7 @@ export default function DocumentFormPage() {
                   disabled={verrouille}
                   onClick={() => setForm((f) => ({ ...f, modele_pdf: m }))}
                   className={`rounded-xl border px-3 py-2 text-sm font-medium transition-colors disabled:opacity-60 ${
-                    form.modele_pdf === m ? 'border-cobalt bg-blue-50 text-cobalt' : 'border-bordure text-slate-600'
+                    form.modele_pdf === m ? 'border-cobalt bg-emerald-50 text-cobalt' : 'border-bordure text-slate-600'
                   }`}
                 >
                   {m}

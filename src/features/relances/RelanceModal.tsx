@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { formatDateCourtFr, formaterFcfa, MODELES_RELANCE_DEFAUT, remplirModeleRelance } from '../../lib/format';
+import { formatDateCourtFr, formaterFcfa, lienPublicDocument, MODELES_RELANCE_DEFAUT, remplirModeleRelance } from '../../lib/format';
 import type { DocumentAvecClient, ParametresPlateforme, Relance, TonRelance } from '../../lib/types';
 
 const TONS: { valeur: TonRelance; label: string; description: string }[] = [
@@ -37,7 +37,7 @@ export default function RelanceModal({
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');
 
-  const lienPublic = `${window.location.origin}/doc/${doc.code_public}`;
+  const lienPublic = lienPublicDocument(doc.code_public);
   const nomClient = doc.clients?.nom_client || 'Client';
   const telClient = (doc.clients?.tel_whatsapp || '').replace(/[^0-9]/g, '');
   const numeroDoc = doc.numero_document || doc.type_document;
@@ -149,7 +149,7 @@ export default function RelanceModal({
                 onClick={() => setTon(t.valeur)}
                 className={`rounded-xl border px-2.5 py-2.5 text-left transition-colors ${
                   ton === t.valeur
-                    ? 'border-cobalt bg-blue-50 text-cobalt'
+                    ? 'border-cobalt bg-emerald-50 text-cobalt'
                     : 'border-bordure bg-white text-anthracite hover:bg-slate-50'
                 }`}
               >

@@ -137,7 +137,7 @@ export default function RelancesPage() {
                       <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${urgenceClass}`}>
                         {jours} jour{jours > 1 ? 's' : ''}
                       </span>
-                      <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-cobalt">
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-cobalt">
                         {nbRelances} relance{nbRelances > 1 ? 's' : ''}
                       </span>
                       {estPartiel && (

@@ -84,7 +84,7 @@ function Entete() {
                 : plan === 'Business'
                   ? 'bg-amber-50 text-ambre hover:bg-amber-100'
                   : plan === 'Pro'
-                    ? 'bg-blue-50 text-cobalt hover:bg-blue-100'
+                    ? 'bg-emerald-50 text-cobalt hover:bg-emerald-100'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -94,7 +94,7 @@ function Entete() {
             to="/reglages"
             aria-label="Réglages"
             className={`rounded-lg p-1.5 transition-colors ${
-              reglagesActif ? 'bg-blue-50 text-cobalt' : 'text-slate-500 hover:bg-slate-100 hover:text-nuit'
+              reglagesActif ? 'bg-emerald-50 text-cobalt' : 'text-slate-500 hover:bg-slate-100 hover:text-nuit'
             }`}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -144,6 +144,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/connexion" element={session ? <Navigate to="/" replace /> : <AuthPage />} />
+      <Route path="/d/:codePublic" element={<VuePubliquePage />} />
       <Route path="/doc/:codePublic" element={<VuePubliquePage />} />
 
       <Route path="/" element={<RouteProtegee><TableauDeBordPage /></RouteProtegee>} />

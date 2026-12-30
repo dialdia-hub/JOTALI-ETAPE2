@@ -239,9 +239,9 @@ export default function AbonnementPage() {
       <div className="card mb-6 bg-nuit text-white">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-400">Plan actuel</p>
+            <p className="text-xs font-medium uppercase tracking-wide text-emerald-200/90">Plan actuel</p>
             <p className="mt-1 text-2xl font-extrabold tracking-tight">{profile?.plan_abonnement || 'Gratuit'}</p>
-            <p className="mt-1 text-xs text-slate-300">
+            <p className="mt-1 text-xs text-emerald-100">
               {profile?.plan_abonnement === 'Gratuit'
                 ? 'N’expire jamais'
                 : profile?.date_fin_abonnement
@@ -265,7 +265,7 @@ export default function AbonnementPage() {
         {profile?.plan_abonnement === 'Gratuit' && (
           <div className="mt-4">
             <div className="mb-1 flex justify-between text-xs">
-              <span className="text-slate-300">Documents utilisés à vie</span>
+              <span className="text-emerald-100">Documents utilisés à vie</span>
               <span className="font-bold text-white">{profile.compteur_docs_vie} / 5</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-white/15">
@@ -329,7 +329,7 @@ export default function AbonnementPage() {
                     ? 'border-2 border-ambre bg-amber-50/40'
                     : 'border-amber-300 bg-amber-50/20'
                   : estSelectionne
-                    ? 'border-2 border-cobalt bg-blue-50/30'
+                    ? 'border-2 border-cobalt bg-emerald-50/30'
                     : 'border-bordure bg-white'
               }`}
             >
@@ -481,7 +481,7 @@ export default function AbonnementPage() {
               {editionEnCours ? 'Modifier ma demande en attente' : 'Soumettre ma preuve de paiement'}
             </h2>
             {!editionEnCours && (
-              <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-cobalt">
+              <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-cobalt">
                 {planChoisi} · {formaterFcfa(montant)}
               </span>
             )}
@@ -497,7 +497,7 @@ export default function AbonnementPage() {
                   onClick={() => setModeReglement(m)}
                   className={`rounded-xl border px-2 py-2.5 text-xs font-semibold transition-colors sm:text-sm ${
                     modeReglement === m
-                      ? 'border-cobalt bg-blue-50 text-cobalt'
+                      ? 'border-cobalt bg-emerald-50 text-cobalt'
                       : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >

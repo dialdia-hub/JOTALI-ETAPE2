@@ -322,7 +322,7 @@ export default function AdminPage() {
                 p.plan_abonnement === 'Business'
                   ? 'bg-amber-50 text-ambre'
                   : p.plan_abonnement === 'Pro'
-                    ? 'bg-blue-50 text-cobalt'
+                    ? 'bg-emerald-50 text-cobalt'
                     : 'bg-slate-100 text-slate-600'
               }`}
             >
@@ -394,14 +394,14 @@ export default function AdminPage() {
       {/* 4 KPIs */}
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-2xl bg-nuit p-4 text-white">
-          <p className="text-[11px] font-medium text-slate-300">MRR estimé</p>
+          <p className="text-[11px] font-medium text-emerald-100">MRR estimé</p>
           <p className="mt-1 text-lg font-extrabold tracking-tight">{chargement ? '…' : formaterFcfa(mrrEstime)}</p>
         </div>
         <div className="card">
           <p className="text-[11px] font-medium text-slate-500">Total inscrits</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : profiles.length}</p>
         </div>
-        <div className="card border-cobalt/30 bg-blue-50/40">
+        <div className="card border-cobalt/30 bg-emerald-50/40">
           <p className="text-[11px] font-medium text-cobalt">Abonnés payants actifs</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : abonnesActifs.length}</p>
         </div>

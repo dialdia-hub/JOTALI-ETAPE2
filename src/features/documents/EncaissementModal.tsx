@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../../lib/supabase';
-import { formaterFcfa, libelleModePaiement } from '../../lib/format';
+import { formaterFcfa, genererCodePublic, libelleModePaiement } from '../../lib/format';
 import type { Document, ModePaiement } from '../../lib/types';
 
 const MODES_PAIEMENT: { valeur: ModePaiement; label: string }[] = [
@@ -107,6 +107,7 @@ export default function EncaissementModal({
           user_id: userId,
           client_id: doc.client_id,
           document_origine_id: doc.id,
+          code_public: genererCodePublic(6),
           type_document: 'Recu',
           modele_pdf: doc.modele_pdf,
           statut: 'Paye',
@@ -234,7 +235,7 @@ export default function EncaissementModal({
                   onClick={() => setModePaiement(m.valeur)}
                   className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
                     modePaiement === m.valeur
-                      ? 'border-cobalt bg-blue-50 text-cobalt'
+                      ? 'border-cobalt bg-emerald-50 text-cobalt'
                       : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >

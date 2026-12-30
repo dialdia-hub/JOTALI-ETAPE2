@@ -23,6 +23,25 @@ export function hexVersRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+export function genererCodePublic(longueur = 6): string {
+  const chars = '0123456789abcdefghijklmnopqrstuvwxyz';
+  const bytes = new Uint8Array(longueur);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < longueur; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let code = '';
+  for (let i = 0; i < longueur; i++) {
+    code += chars[bytes[i] % chars.length];
+  }
+  return code;
+}
+
+export function lienPublicDocument(codePublic: string): string {
+  return `${window.location.origin}/d/${codePublic}`;
+}
+
 export function formaterFcfa(montant: number | string | null | undefined): string {
   const n = Number(montant ?? 0);
   return `${new Intl.NumberFormat('fr-FR').format(Math.round(n))} FCFA`;
@@ -97,7 +116,7 @@ export function classesBadgeStatut(statut: string): string {
     case 'Envoye':
       return 'bg-amber-50 text-ambre';
     case 'Accepte':
-      return 'bg-blue-50 text-cobalt';
+      return 'bg-emerald-50 text-cobalt';
     case 'Paye':
       return 'bg-green-50 text-green-700';
     case 'Annule':

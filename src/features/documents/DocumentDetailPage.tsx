@@ -8,8 +8,10 @@ import {
   formatDateCourtFr,
   formatDateFr,
   formaterFcfa,
+  genererCodePublic,
   libelleModePaiement,
   libelleStatut,
+  lienPublicDocument,
 } from '../../lib/format';
 import type { Client, Document, DocumentAvecClient, Encaissement } from '../../lib/types';
 import DocumentPdf from './DocumentPdf';
@@ -96,7 +98,7 @@ export default function DocumentDetailPage() {
   }, [chargerDocument]);
 
   function lienPublic(): string {
-    return `${window.location.origin}/doc/${doc?.code_public}`;
+    return doc?.code_public ? lienPublicDocument(doc.code_public) : '';
   }
 
   function envoyerWhatsApp() {
@@ -151,6 +153,7 @@ export default function DocumentDetailPage() {
         user_id: session.user.id,
         client_id: doc.client_id,
         document_origine_id: doc.id,
+        code_public: genererCodePublic(6),
         type_document: cible,
         modele_pdf: doc.modele_pdf,
         statut: 'Envoye',
@@ -317,7 +320,7 @@ export default function DocumentDetailPage() {
           {docConverti && (
             <Link
               to={`/documents/${docConverti.id}`}
-              className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-cobalt hover:underline"
+              className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-cobalt hover:underline"
             >
               Converti en {docConverti.type_document} {docConverti.numero_document || ''} →
             </Link>
@@ -411,7 +414,7 @@ export default function DocumentDetailPage() {
             </button>
             <button
               type="button"
-              className="btn-secondary border-cobalt text-cobalt hover:bg-blue-50"
+              className="btn-secondary border-cobalt text-cobalt hover:bg-emerald-50"
               onClick={() => convertirDevis('Recu')}
               disabled={occupe}
             >

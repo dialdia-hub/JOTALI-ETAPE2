@@ -33,7 +33,7 @@ export default function ReglagesPage() {
       </div>
 
       {profile?.role === 'super_admin' && (
-        <div className="card mb-4 border-cobalt/30 bg-blue-50/50">
+        <div className="card mb-4 border-cobalt/30 bg-emerald-50/50">
           <p className="text-sm font-bold text-nuit">Espace administration</p>
           <p className="mt-0.5 text-xs text-slate-600">
             Validation des paiements manuels, gestion des abonnés et paramètres de la plateforme.
