@@ -40,6 +40,9 @@ export default function AdminPage() {
   const [motifRefus, setMotifRefus] = useState('');
   const [profilAProlonger, setProfilAProlonger] = useState<Profile | null>(null);
   const [joursProlongation, setJoursProlongation] = useState('30');
+  const [profilAChangerForfait, setProfilAChangerForfait] = useState<Profile | null>(null);
+  const [planSelectionne, setPlanSelectionne] = useState<Profile['plan_abonnement']>('Pro');
+  const [dureeForfait, setDureeForfait] = useState<30 | 365>(30);
   const [profilResetMdp, setProfilResetMdp] = useState<Profile | null>(null);
 
   const charger = useCallback(async () => {
@@ -245,6 +248,41 @@ export default function AdminPage() {
     await charger();
   }
 
+  async function confirmerChangementForfait(e: FormEvent) {
+    e.preventDefault();
+    if (!profilAChangerForfait) return;
+
+    const nouvelleFin =
+      planSelectionne === 'Gratuit' ? null : ajouterJoursIso(aujourdhuiIso(), dureeForfait);
+
+    setOccupeId(profilAChangerForfait.id);
+    setErreur('');
+    setSucces('');
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        plan_abonnement: planSelectionne,
+        statut_compte: 'Actif',
+        date_fin_abonnement: nouvelleFin,
+      })
+      .eq('id', profilAChangerForfait.id);
+    setOccupeId(null);
+
+    if (error) {
+      setErreur('Impossible de mettre à jour le forfait de cet abonné.');
+      return;
+    }
+
+    const whatsapp = profilAChangerForfait.whatsapp;
+    setProfilAChangerForfait(null);
+    setSucces(
+      nouvelleFin
+        ? `Forfait ${planSelectionne} activé pour +${whatsapp} jusqu’au ${formatDateFr(nouvelleFin)}.`
+        : `Compte +${whatsapp} passé au forfait Gratuit (actif sans expiration).`,
+    );
+    await Promise.all([charger(), rafraichirProfil()]);
+  }
+
   async function basculerSuspension(p: Profile) {
     const nouveauStatut = p.statut_compte === 'Suspendu' ? 'Actif' : 'Suspendu';
     setOccupeId(p.id);
@@ -353,6 +391,18 @@ export default function AdminPage() {
             className="rounded-xl bg-cobalt px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-cobalt-dark disabled:opacity-50"
           >
             + Prolonger
+          </button>
+          <button
+            type="button"
+            disabled={occupe}
+            onClick={() => {
+              setProfilAChangerForfait(p);
+              setPlanSelectionne(p.plan_abonnement === 'Gratuit' ? 'Pro' : p.plan_abonnement);
+              setDureeForfait(30);
+            }}
+            className="rounded-xl border border-cobalt/40 bg-emerald-50 px-3 py-2 text-xs font-semibold text-cobalt transition-colors hover:bg-emerald-100 disabled:opacity-50"
+          >
+            Activer / Changer forfait
           </button>
           <button
             type="button"
@@ -707,6 +757,106 @@ export default function AdminPage() {
                 className="btn-primary flex-1"
               >
                 Prolonger
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modale Activer / Changer forfait */}
+      {profilAChangerForfait && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-nuit/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={confirmerChangementForfait}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <div>
+              <h2 className="text-lg font-bold text-nuit">Activer / Changer forfait</h2>
+              <p className="mt-0.5 text-sm text-slate-600">
+                Abonné : <span className="font-bold text-nuit">+{profilAChangerForfait.whatsapp}</span>{' '}
+                (actuel : {profilAChangerForfait.plan_abonnement})
+              </p>
+            </div>
+
+            <div>
+              <label className="label">Forfait à appliquer</label>
+              <div className="grid grid-cols-3 gap-2">
+                {(['Gratuit', 'Pro', 'Business'] as const).map((plan) => {
+                  const actif = planSelectionne === plan;
+                  return (
+                    <button
+                      key={plan}
+                      type="button"
+                      onClick={() => setPlanSelectionne(plan)}
+                      className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                        actif
+                          ? plan === 'Business'
+                            ? 'border-ambre bg-amber-50 text-ambre'
+                            : 'border-cobalt bg-emerald-50 text-cobalt'
+                          : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {plan}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {planSelectionne !== 'Gratuit' ? (
+              <div>
+                <label className="label">Durée d’activation</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([30, 365] as const).map((jours) => {
+                    const actif = dureeForfait === jours;
+                    return (
+                      <button
+                        key={jours}
+                        type="button"
+                        onClick={() => setDureeForfait(jours)}
+                        className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                          actif
+                            ? 'border-cobalt bg-emerald-50 text-cobalt'
+                            : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {jours} jours
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 rounded-xl bg-emerald-50/70 px-3 py-2 text-xs text-nuit">
+                  Statut : <span className="font-bold">Actif</span> · Fin prévue le{' '}
+                  <span className="font-bold">
+                    {formatDateFr(ajouterJoursIso(aujourdhuiIso(), dureeForfait))}
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Le compte repassera en forfait <span className="font-semibold text-nuit">Gratuit</span>,
+                statut <span className="font-semibold text-nuit">Actif</span>, sans date d’expiration.
+              </p>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                onClick={() => setProfilAChangerForfait(null)}
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={occupeId === profilAChangerForfait.id}
+                className="btn-primary flex-1"
+              >
+                {occupeId === profilAChangerForfait.id ? 'Activation…' : 'Confirmer'}
               </button>
             </div>
           </form>
