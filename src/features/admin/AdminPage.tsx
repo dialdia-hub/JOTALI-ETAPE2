@@ -30,6 +30,7 @@ export default function AdminPage() {
     numero_wave: '',
     numero_orange_money: '',
     rib_virement: '',
+    whatsapp_support: '',
     msg_relance_amical: '',
     msg_relance_rappel: '',
     msg_relance_ferme: '',
@@ -76,6 +77,7 @@ export default function AdminPage() {
         numero_wave: p.numero_wave || '',
         numero_orange_money: p.numero_orange_money || '',
         rib_virement: p.rib_virement || '',
+        whatsapp_support: p.whatsapp_support || '',
         msg_relance_amical: p.msg_relance_amical || '',
         msg_relance_rappel: p.msg_relance_rappel || '',
         msg_relance_ferme: p.msg_relance_ferme || '',
@@ -709,6 +711,19 @@ export default function AdminPage() {
               value={formParams.rib_virement}
               onChange={(e) => setFormParams((f) => ({ ...f, rib_virement: e.target.value }))}
             />
+          </div>
+          <div>
+            <label className="label" htmlFor="p-wa-support">Numéro WhatsApp support</label>
+            <input
+              id="p-wa-support"
+              className="input"
+              placeholder="Ex. 221782950153"
+              value={formParams.whatsapp_support}
+              onChange={(e) => setFormParams((f) => ({ ...f, whatsapp_support: e.target.value }))}
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Utilisé par le bouton « Activer via WhatsApp » (format international, ex. 221782950153).
+            </p>
           </div>
 
           <div className="border-t border-bordure pt-4">

@@ -11,7 +11,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
 
 export const supabase: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey);
 
-export const JOTALI_SUPPORT_WHATSAPP = '221000000000';
+export const JOTALI_SUPPORT_WHATSAPP = '221782950153';
 
 export function normaliserNumero(brut: string): string {
   let n = brut.replace(/[^0-9+]/g, '');

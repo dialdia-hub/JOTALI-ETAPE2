@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { supabase } from '../../lib/supabase';
+import { JOTALI_SUPPORT_WHATSAPP, supabase } from '../../lib/supabase';
 import { useAuth } from '../auth/AuthContext';
 import {
   classesStatutDemande,
@@ -226,11 +226,11 @@ export default function AbonnementPage() {
 
   function ouvrirActivationWhatsApp(plan: PlanPayant, prix: number) {
     setErreur('');
-    const numeroSupport = (params?.whatsapp_support || '').replace(/\D/g, '');
-    if (!numeroSupport) {
-      setErreur("Le numéro WhatsApp du support n'est pas encore configuré.");
-      return;
-    }
+    const brutSupport = (params?.whatsapp_support || '').replace(/\D/g, '');
+    const numeroSupport =
+      !brutSupport || ['221770000000', '221000000000', '770000000'].includes(brutSupport)
+        ? JOTALI_SUPPORT_WHATSAPP
+        : brutSupport;
     const montantTexte = new Intl.NumberFormat('fr-FR').format(Math.round(prix)).replace(/\u202f|\u00a0/g, ' ');
     const numeroAbonne = profile?.whatsapp || '';
     const message = `Bonjour JOTALI, je souhaite activer le forfait ${plan} (${periodicite} - ${montantTexte} FCFA) pour mon compte WhatsApp ${numeroAbonne}. Voici ma preuve de paiement Wave / Orange Money :`;
