@@ -26,7 +26,8 @@ export function joursRestantsAbonnement(profile: Profile | null): number | null 
   if (!profile || profile.plan_abonnement === 'Gratuit' || !profile.date_fin_abonnement) {
     return null;
   }
-  const fin = new Date(profile.date_fin_abonnement + 'T00:00:00');
+  const dateIso = profile.date_fin_abonnement.slice(0, 10);
+  const fin = new Date(dateIso + 'T00:00:00');
   const today = new Date(aujourdhuiIso() + 'T00:00:00');
   if (Number.isNaN(fin.getTime())) return null;
   return Math.floor((fin.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));

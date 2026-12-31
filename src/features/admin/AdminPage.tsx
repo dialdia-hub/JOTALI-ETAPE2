@@ -152,14 +152,22 @@ export default function AdminPage() {
     [abonnesActifs],
   );
 
+  // Paiements validés hors comptes super_admin
+  const demandesValideesClients = useMemo(
+    () =>
+      demandes.filter(
+        (d) => d.statut === 'Validee' && profilsParId.get(d.user_id)?.role !== 'super_admin',
+      ),
+    [demandes, profilsParId],
+  );
+
   // Total réellement encaissé en FCFA (demandes validées hors comptes super_admin)
   const totalEncaisse = useMemo(() => {
-    return demandes.reduce((sum, d) => {
-      if (d.statut !== 'Validee') return sum;
-      if (profilsParId.get(d.user_id)?.role === 'super_admin') return sum;
-      return sum + Math.round(Number(d.montant_fcfa || 0));
-    }, 0);
-  }, [demandes, profilsParId]);
+    return demandesValideesClients.reduce(
+      (sum, d) => sum + Math.round(Number(d.montant_fcfa || 0)),
+      0,
+    );
+  }, [demandesValideesClients]);
 
   if (monProfil && monProfil.role !== 'super_admin') {
     return <Navigate to="/" replace />;
@@ -228,32 +236,40 @@ export default function AdminPage() {
     setOccupeId(profilAProlonger.id);
     setErreur('');
     setSucces('');
-    const { error } = await supabase
+    const { data: profilMaj, error } = await supabase
       .from('profiles')
       .update({
         date_fin_abonnement: nouvelleFin,
         statut_compte: 'Actif',
         plan_abonnement: profilAProlonger.plan_abonnement === 'Gratuit' ? 'Pro' : profilAProlonger.plan_abonnement,
       })
-      .eq('id', profilAProlonger.id);
+      .eq('id', profilAProlonger.id)
+      .select('*')
+      .maybeSingle();
     setOccupeId(null);
-    if (error) {
-      setErreur('Impossible de prolonger cet abonnement.');
+    if (error || !profilMaj) {
+      setErreur(
+        error
+          ? `Impossible de prolonger cet abonnement : ${error.message}`
+          : 'Mise à jour refusée (vérifiez la politique RLS Super-Admin sur profiles).',
+      );
       return;
     }
+    setProfiles((prev) => prev.map((item) => (item.id === profilMaj.id ? (profilMaj as Profile) : item)));
     setProfilAProlonger(null);
     setJoursProlongation('30');
     setSucces(`Compte prolongé de +${jours} jours (fin : ${formatDateFr(nouvelleFin)}).`);
-    await charger();
+    await Promise.all([charger(), rafraichirProfil()]);
   }
 
   async function confirmerChangementForfait(e: FormEvent) {
     e.preventDefault();
     if (!profilAChangerForfait) return;
 
-    const estPayantHorsAdmin =
-      planSelectionne !== 'Gratuit' && profilAChangerForfait.role !== 'super_admin';
-    const montant = estPayantHorsAdmin ? Math.round(Number(montantEncaisseForfait)) : 0;
+    const estSuperAdminCible = profilAChangerForfait.role === 'super_admin';
+    const estPayantHorsAdmin = planSelectionne !== 'Gratuit' && !estSuperAdminCible;
+    const montantNettoye = Number(montantEncaisseForfait.replace(/\s+/g, '').replace(',', '.'));
+    const montant = estPayantHorsAdmin ? Math.round(montantNettoye) : 0;
 
     if (estPayantHorsAdmin && (!Number.isFinite(montant) || montant < 0)) {
       setErreur('Veuillez entrer un montant encaissé valide (0 ou plus).');
@@ -266,43 +282,60 @@ export default function AdminPage() {
     setOccupeId(profilAChangerForfait.id);
     setErreur('');
     setSucces('');
-    const { error } = await supabase
+    const { data: profilMaj, error } = await supabase
       .from('profiles')
       .update({
         plan_abonnement: planSelectionne,
         statut_compte: 'Actif',
         date_fin_abonnement: nouvelleFin,
       })
-      .eq('id', profilAChangerForfait.id);
+      .eq('id', profilAChangerForfait.id)
+      .select('*')
+      .maybeSingle();
 
-    if (error) {
+    if (error || !profilMaj) {
       setOccupeId(null);
-      setErreur('Impossible de mettre à jour le forfait de cet abonné.');
+      setErreur(
+        error
+          ? `Impossible de mettre à jour le forfait : ${error.message}`
+          : 'Mise à jour refusée (vérifiez la politique RLS Super-Admin sur profiles).',
+      );
       return;
     }
+
+    setProfiles((prev) =>
+      prev.map((item) => (item.id === profilMaj.id ? (profilMaj as Profile) : item)),
+    );
 
     let messagePaiement = '';
     if (estPayantHorsAdmin && montant > 0) {
       const referenceAuto = `ADMIN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-      const { error: errDemande } = await supabase.from('demandes_abonnement').insert({
-        user_id: profilAChangerForfait.id,
-        plan_choisi: planSelectionne,
-        periodicite: dureeForfait === 365 ? 'Annuel' : 'Mensuel',
-        montant_fcfa: montant,
-        mode_reglement: 'Wave',
-        reference_transaction: referenceAuto,
-        statut: 'Validee',
-      });
-      if (errDemande) {
+      const { data: nouvelleDemande, error: errDemande } = await supabase
+        .from('demandes_abonnement')
+        .insert({
+          user_id: profilAChangerForfait.id,
+          plan_choisi: planSelectionne,
+          periodicite: dureeForfait === 365 ? 'Annuel' : 'Mensuel',
+          montant_fcfa: montant,
+          mode_reglement: 'Wave',
+          reference_transaction: referenceAuto,
+          statut: 'Validee',
+        })
+        .select('*')
+        .maybeSingle();
+      if (errDemande || !nouvelleDemande) {
         setOccupeId(null);
         setProfilAChangerForfait(null);
         setErreur(
-          `Forfait mis à jour, mais l’enregistrement du paiement (${formaterFcfa(montant)}) a échoué : ${errDemande.message}`,
+          `Forfait mis à jour, mais l’enregistrement du paiement (${formaterFcfa(montant)}) a échoué : ${errDemande?.message || 'insertion refusée par la base (vérifiez la politique RLS sur demandes_abonnement)'}`,
         );
         await Promise.all([charger(), rafraichirProfil()]);
         return;
       }
+      setDemandes((prev) => [nouvelleDemande as DemandeAbonnement, ...prev]);
       messagePaiement = ` · ${formaterFcfa(montant)} encaissé (${referenceAuto})`;
+    } else if (estSuperAdminCible && planSelectionne !== 'Gratuit') {
+      messagePaiement = ' (compte Super-Admin : non comptabilisé dans les KPIs clients)';
     }
 
     setOccupeId(null);
@@ -387,7 +420,12 @@ export default function AdminPage() {
               </p>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {p.role === 'super_admin' && (
+              <span className="rounded-full bg-nuit px-2.5 py-0.5 text-[11px] font-bold text-white">
+                Admin
+              </span>
+            )}
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                 p.plan_abonnement === 'Business'
@@ -481,6 +519,9 @@ export default function AdminPage() {
         <div className="rounded-2xl bg-nuit p-4 text-white">
           <p className="text-[11px] font-medium text-emerald-100">Total encaissé</p>
           <p className="mt-1 text-lg font-extrabold tracking-tight">{chargement ? '…' : formaterFcfa(totalEncaisse)}</p>
+          <p className="mt-0.5 text-[10px] text-emerald-200/80">
+            {demandesValideesClients.length} paiement{demandesValideesClients.length > 1 ? 's' : ''} validé{demandesValideesClients.length > 1 ? 's' : ''}
+          </p>
         </div>
         <div className="card">
           <p className="text-[11px] font-medium text-slate-500">Total inscrits</p>
@@ -489,10 +530,12 @@ export default function AdminPage() {
         <div className="card border-cobalt/30 bg-emerald-50/40">
           <p className="text-[11px] font-medium text-cobalt">Abonnés payants actifs</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : abonnesPayantsClients.length}</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">Hors super-admin</p>
         </div>
         <div className="card border-amber-200 bg-amber-50/70">
           <p className="text-[11px] font-medium text-ambre">Paiements à valider</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : demandesEnAttente.length}</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">En attente</p>
         </div>
       </div>
 
