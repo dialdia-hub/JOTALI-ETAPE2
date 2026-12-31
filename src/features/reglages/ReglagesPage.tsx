@@ -1,5 +1,6 @@
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { JOTALI_SUPPORT_WHATSAPP } from '../../lib/supabase';
+import { JOTALI_SUPPORT_WHATSAPP, supabase } from '../../lib/supabase';
 import { formatDateFr } from '../../lib/format';
 import { deconnecter, useAuth } from '../auth/AuthContext';
 import BadgePlanBusiness from '../abonnement/BadgePlanBusiness';
@@ -12,6 +13,39 @@ function lienSuppression(nomUtilisateur: string) {
 
 export default function ReglagesPage() {
   const { profile } = useAuth();
+  const [nouveauMdp, setNouveauMdp] = useState('');
+  const [confirmationMdp, setConfirmationMdp] = useState('');
+  const [mdpEnCours, setMdpEnCours] = useState(false);
+  const [mdpErreur, setMdpErreur] = useState('');
+  const [mdpSucces, setMdpSucces] = useState('');
+
+  async function modifierMotDePasse(e: FormEvent) {
+    e.preventDefault();
+    setMdpErreur('');
+    setMdpSucces('');
+
+    if (nouveauMdp.length < 6) {
+      setMdpErreur('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    if (nouveauMdp !== confirmationMdp) {
+      setMdpErreur('Les deux mots de passe ne correspondent pas.');
+      return;
+    }
+
+    setMdpEnCours(true);
+    const { error } = await supabase.auth.updateUser({ password: nouveauMdp });
+    setMdpEnCours(false);
+
+    if (error) {
+      setMdpErreur(error.message || 'Impossible de modifier le mot de passe.');
+      return;
+    }
+
+    setNouveauMdp('');
+    setConfirmationMdp('');
+    setMdpSucces('Votre mot de passe a été modifié avec succès.');
+  }
 
   return (
     <div className="mx-auto max-w-2xl px-4 pb-24 pt-6">
@@ -66,6 +100,48 @@ export default function ReglagesPage() {
           Aide
         </Link>
       </div>
+
+      <form onSubmit={modifierMotDePasse} className="card mb-4 space-y-3">
+        <div>
+          <p className="font-semibold text-nuit">Sécurité — Modifier mon mot de passe</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Choisissez un nouveau mot de passe d’au moins 6 caractères.
+          </p>
+        </div>
+        <div>
+          <label className="label" htmlFor="nouveau-mdp">Nouveau mot de passe</label>
+          <input
+            id="nouveau-mdp"
+            type="password"
+            className="input"
+            placeholder="••••••"
+            value={nouveauMdp}
+            onChange={(e) => setNouveauMdp(e.target.value)}
+            autoComplete="new-password"
+            minLength={6}
+            required
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="confirmation-mdp">Confirmer le mot de passe</label>
+          <input
+            id="confirmation-mdp"
+            type="password"
+            className="input"
+            placeholder="••••••"
+            value={confirmationMdp}
+            onChange={(e) => setConfirmationMdp(e.target.value)}
+            autoComplete="new-password"
+            minLength={6}
+            required
+          />
+        </div>
+        {mdpErreur && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{mdpErreur}</p>}
+        {mdpSucces && <p className="rounded-xl bg-green-50 px-3 py-2 text-xs text-green-700">{mdpSucces}</p>}
+        <button type="submit" className="btn-primary" disabled={mdpEnCours}>
+          {mdpEnCours ? 'Enregistrement…' : 'Enregistrer le nouveau mot de passe'}
+        </button>
+      </form>
 
       <div className="card mb-4">
         <p className="mb-2 font-medium text-nuit">Suppression du compte</p>

@@ -16,7 +16,7 @@ function H2({ children }: { children: ReactNode }) {
 export function PageCgu() {
   return (
     <Page titre="Conditions d'utilisation">
-      <p>Dernière mise à jour : décembre 2025.</p>
+      <p>Dernière mise à jour : décembre 2026.</p>
       <H2>1. Le service</H2>
       <p>
         JOTALI permet aux entrepreneurs de créer des devis, factures et reçus au format PDF, de les partager
@@ -49,7 +49,7 @@ export function PageCgu() {
 export function PageConfidentialite() {
   return (
     <Page titre="Politique de confidentialité">
-      <p>Dernière mise à jour : décembre 2025.</p>
+      <p>Dernière mise à jour : décembre 2026.</p>
       <H2>Données collectées</H2>
       <p>
         JOTALI collecte uniquement les données nécessaires au service : votre numéro WhatsApp, votre mot de
