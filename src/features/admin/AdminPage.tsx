@@ -8,11 +8,17 @@ import {
   classesStatutDemande,
   joursRestantsAbonnement,
   libelleStatutDemande,
+  TARIFS_FCFA,
 } from '../../lib/abonnement';
 import { formatDateCourtFr, formatDateFr, formaterFcfa } from '../../lib/format';
 import type { DemandeAbonnement, ParametresPlateforme, Profile } from '../../lib/types';
 
 type OngletAdmin = 'a_valider' | 'expirent_bientot' | 'expires' | 'actifs' | 'gratuits' | 'parametres';
+
+function tarifParDefaut(plan: Profile['plan_abonnement'], jours: 30 | 365): string {
+  if (plan === 'Gratuit') return '0';
+  return String(TARIFS_FCFA[plan][jours === 365 ? 'Annuel' : 'Mensuel']);
+}
 
 export default function AdminPage() {
   const { profile: monProfil, rafraichirProfil } = useAuth();
@@ -42,6 +48,7 @@ export default function AdminPage() {
   const [profilAChangerForfait, setProfilAChangerForfait] = useState<Profile | null>(null);
   const [planSelectionne, setPlanSelectionne] = useState<Profile['plan_abonnement']>('Pro');
   const [dureeForfait, setDureeForfait] = useState<30 | 365>(30);
+  const [montantEncaisseForfait, setMontantEncaisseForfait] = useState('5000');
   const [profilResetMdp, setProfilResetMdp] = useState<Profile | null>(null);
 
   const charger = useCallback(async () => {
@@ -244,6 +251,15 @@ export default function AdminPage() {
     e.preventDefault();
     if (!profilAChangerForfait) return;
 
+    const estPayantHorsAdmin =
+      planSelectionne !== 'Gratuit' && profilAChangerForfait.role !== 'super_admin';
+    const montant = estPayantHorsAdmin ? Math.round(Number(montantEncaisseForfait)) : 0;
+
+    if (estPayantHorsAdmin && (!Number.isFinite(montant) || montant < 0)) {
+      setErreur('Veuillez entrer un montant encaissé valide (0 ou plus).');
+      return;
+    }
+
     const nouvelleFin =
       planSelectionne === 'Gratuit' ? null : ajouterJoursIso(aujourdhuiIso(), dureeForfait);
 
@@ -258,18 +274,43 @@ export default function AdminPage() {
         date_fin_abonnement: nouvelleFin,
       })
       .eq('id', profilAChangerForfait.id);
-    setOccupeId(null);
 
     if (error) {
+      setOccupeId(null);
       setErreur('Impossible de mettre à jour le forfait de cet abonné.');
       return;
     }
 
+    let messagePaiement = '';
+    if (estPayantHorsAdmin && montant > 0) {
+      const referenceAuto = `ADMIN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const { error: errDemande } = await supabase.from('demandes_abonnement').insert({
+        user_id: profilAChangerForfait.id,
+        plan_choisi: planSelectionne,
+        periodicite: dureeForfait === 365 ? 'Annuel' : 'Mensuel',
+        montant_fcfa: montant,
+        mode_reglement: 'Wave',
+        reference_transaction: referenceAuto,
+        statut: 'Validee',
+      });
+      if (errDemande) {
+        setOccupeId(null);
+        setProfilAChangerForfait(null);
+        setErreur(
+          `Forfait mis à jour, mais l’enregistrement du paiement (${formaterFcfa(montant)}) a échoué : ${errDemande.message}`,
+        );
+        await Promise.all([charger(), rafraichirProfil()]);
+        return;
+      }
+      messagePaiement = ` · ${formaterFcfa(montant)} encaissé (${referenceAuto})`;
+    }
+
+    setOccupeId(null);
     const whatsapp = profilAChangerForfait.whatsapp;
     setProfilAChangerForfait(null);
     setSucces(
       nouvelleFin
-        ? `Forfait ${planSelectionne} activé pour +${whatsapp} jusqu’au ${formatDateFr(nouvelleFin)}.`
+        ? `Forfait ${planSelectionne} activé pour +${whatsapp} jusqu’au ${formatDateFr(nouvelleFin)}${messagePaiement}.`
         : `Compte +${whatsapp} passé au forfait Gratuit (actif sans expiration).`,
     );
     await Promise.all([charger(), rafraichirProfil()]);
@@ -388,9 +429,11 @@ export default function AdminPage() {
             type="button"
             disabled={occupe}
             onClick={() => {
+              const planInitial = p.plan_abonnement === 'Gratuit' ? 'Pro' : p.plan_abonnement;
               setProfilAChangerForfait(p);
-              setPlanSelectionne(p.plan_abonnement === 'Gratuit' ? 'Pro' : p.plan_abonnement);
+              setPlanSelectionne(planInitial);
               setDureeForfait(30);
+              setMontantEncaisseForfait(tarifParDefaut(planInitial, 30));
             }}
             className="rounded-xl border border-cobalt/40 bg-emerald-50 px-3 py-2 text-xs font-semibold text-cobalt transition-colors hover:bg-emerald-100 disabled:opacity-50"
           >
@@ -764,7 +807,7 @@ export default function AdminPage() {
         >
           <form
             onSubmit={confirmerChangementForfait}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
           >
             <div>
               <h2 className="text-lg font-bold text-nuit">Activer / Changer forfait</h2>
@@ -783,7 +826,10 @@ export default function AdminPage() {
                     <button
                       key={plan}
                       type="button"
-                      onClick={() => setPlanSelectionne(plan)}
+                      onClick={() => {
+                        setPlanSelectionne(plan);
+                        setMontantEncaisseForfait(tarifParDefaut(plan, dureeForfait));
+                      }}
                       className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
                         actif
                           ? plan === 'Business'
@@ -800,28 +846,61 @@ export default function AdminPage() {
             </div>
 
             {planSelectionne !== 'Gratuit' ? (
-              <div>
-                <label className="label">Durée d’activation</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {([30, 365] as const).map((jours) => {
-                    const actif = dureeForfait === jours;
-                    return (
-                      <button
-                        key={jours}
-                        type="button"
-                        onClick={() => setDureeForfait(jours)}
-                        className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
-                          actif
-                            ? 'border-cobalt bg-emerald-50 text-cobalt'
-                            : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {jours} jours
-                      </button>
-                    );
-                  })}
+              <div className="space-y-4">
+                <div>
+                  <label className="label">Durée d’activation</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {([30, 365] as const).map((jours) => {
+                      const actif = dureeForfait === jours;
+                      return (
+                        <button
+                          key={jours}
+                          type="button"
+                          onClick={() => {
+                            setDureeForfait(jours);
+                            setMontantEncaisseForfait(tarifParDefaut(planSelectionne, jours));
+                          }}
+                          className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                            actif
+                              ? 'border-cobalt bg-emerald-50 text-cobalt'
+                              : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {jours} jours
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <p className="mt-2 rounded-xl bg-emerald-50/70 px-3 py-2 text-xs text-nuit">
+
+                <div>
+                  <label className="label" htmlFor="montant-encaisse-forfait">
+                    Montant encaissé (FCFA)
+                  </label>
+                  <input
+                    id="montant-encaisse-forfait"
+                    className="input disabled:bg-slate-50 disabled:text-slate-400"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={montantEncaisseForfait}
+                    onChange={(e) => setMontantEncaisseForfait(e.target.value)}
+                    disabled={profilAChangerForfait.role === 'super_admin'}
+                    required={profilAChangerForfait.role !== 'super_admin'}
+                  />
+                  {profilAChangerForfait.role === 'super_admin' ? (
+                    <p className="mt-1 text-[11px] text-ambre">
+                      Compte Super-Admin : aucun paiement n’est enregistré dans le Total encaissé.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Mettez <span className="font-semibold text-nuit">0</span> si offert. Si supérieur à 0,
+                      un paiement validé sera ajouté au Total encaissé (réf. ADMIN-…, Wave).
+                    </p>
+                  )}
+                </div>
+
+                <p className="rounded-xl bg-emerald-50/70 px-3 py-2 text-xs text-nuit">
                   Statut : <span className="font-bold">Actif</span> · Fin prévue le{' '}
                   <span className="font-bold">
                     {formatDateFr(ajouterJoursIso(aujourdhuiIso(), dureeForfait))}
