@@ -17,8 +17,7 @@ import type { Client, Document, DocumentAvecClient, Encaissement } from '../../l
 import DocumentPdf from './DocumentPdf';
 import EncaissementModal from './EncaissementModal';
 import BandeauAbonnement from '../abonnement/BandeauAbonnement';
-import html2pdf from 'html2pdf.js';
-import { createRoot } from 'react-dom/client';
+import { genererEtTelechargerPdf } from '../../lib/genererPdf';
 
 export default function DocumentDetailPage() {
   const { id } = useParams();
@@ -217,38 +216,20 @@ export default function DocumentDetailPage() {
   }
 
   async function telechargerPdf() {
-    if (!doc || !entreprise) return;
+    if (!doc) return;
     setOccupe(true);
-    const conteneur = window.document.createElement('div');
-    conteneur.style.position = 'fixed';
-    conteneur.style.left = '-10000px';
-    conteneur.style.top = '0';
-    window.document.body.appendChild(conteneur);
+    setErreur('');
     try {
-      await new Promise<void>((resolu) => {
-        createRoot(conteneur).render(
-          <DocumentPdf
-            document={doc}
-            entreprise={entreprise}
-            client={client}
-            mentionJotali={mentionJotali}
-            afficherCachet={estBusiness}
-          />,
-        );
-        setTimeout(resolu, 300);
+      await genererEtTelechargerPdf({
+        document: doc,
+        entreprise,
+        client,
+        mentionJotali,
+        afficherCachet: estBusiness,
       });
-      await html2pdf()
-        .set({
-          margin: 0,
-          filename: `${doc.numero_document || doc.type_document}.pdf`,
-          image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        })
-        .from(conteneur)
-        .save();
+    } catch {
+      setErreur('Impossible de générer le PDF. Réessayez.');
     } finally {
-      conteneur.remove();
       setOccupe(false);
     }
   }
@@ -431,17 +412,15 @@ export default function DocumentDetailPage() {
 
         {!estBrouillon && (
           <>
+            <button className="btn-primary" onClick={telechargerPdf} disabled={occupe}>
+              {occupe ? 'Génération…' : 'Télécharger PDF'}
+            </button>
             <button className="btn-secondary" onClick={envoyerWhatsApp}>
               Envoyer sur WhatsApp
             </button>
             <button className="btn-secondary" onClick={() => setApercuPdf(!apercuPdf)}>
               {apercuPdf ? 'Masquer l’aperçu' : 'Aperçu du PDF'}
             </button>
-            {apercuPdf && (
-              <button className="btn-primary" onClick={telechargerPdf} disabled={occupe}>
-                {occupe ? 'Génération…' : 'Télécharger le PDF'}
-              </button>
-            )}
           </>
         )}
 
