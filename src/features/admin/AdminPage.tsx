@@ -8,7 +8,6 @@ import {
   classesStatutDemande,
   joursRestantsAbonnement,
   libelleStatutDemande,
-  TARIFS_FCFA,
 } from '../../lib/abonnement';
 import { formatDateCourtFr, formatDateFr, formaterFcfa } from '../../lib/format';
 import type { DemandeAbonnement, ParametresPlateforme, Profile } from '../../lib/types';
@@ -88,16 +87,6 @@ export default function AdminPage() {
     return map;
   }, [profiles]);
 
-  const derniereDemandeValideeParUser = useMemo(() => {
-    const map = new Map<string, DemandeAbonnement>();
-    demandes.forEach((d) => {
-      if (d.statut === 'Validee' && !map.has(d.user_id)) {
-        map.set(d.user_id, d);
-      }
-    });
-    return map;
-  }, [demandes]);
-
   const terme = recherche.replace(/\s+/g, '').toLowerCase();
   const correspondRecherche = useCallback(
     (p: Profile | undefined) => {
@@ -150,17 +139,20 @@ export default function AdminPage() {
     [profiles],
   );
 
-  // MRR estimé en FCFA (abonnements Pro/Business actifs, annuels divisés par 12)
-  const mrrEstime = useMemo(() => {
-    return abonnesActifs.reduce((sum, p) => {
-      const plan = p.plan_abonnement === 'Business' ? 'Business' : 'Pro';
-      const derniere = derniereDemandeValideeParUser.get(p.id);
-      if (derniere?.periodicite === 'Annuel') {
-        return sum + Math.round(TARIFS_FCFA[plan].Annuel / 12);
-      }
-      return sum + TARIFS_FCFA[plan].Mensuel;
+  // Clients payants actifs hors comptes super_admin (pour ne pas fausser les KPIs de revenus)
+  const abonnesPayantsClients = useMemo(
+    () => abonnesActifs.filter((p) => p.role !== 'super_admin'),
+    [abonnesActifs],
+  );
+
+  // Total réellement encaissé en FCFA (demandes validées hors comptes super_admin)
+  const totalEncaisse = useMemo(() => {
+    return demandes.reduce((sum, d) => {
+      if (d.statut !== 'Validee') return sum;
+      if (profilsParId.get(d.user_id)?.role === 'super_admin') return sum;
+      return sum + Math.round(Number(d.montant_fcfa || 0));
     }, 0);
-  }, [abonnesActifs, derniereDemandeValideeParUser]);
+  }, [demandes, profilsParId]);
 
   if (monProfil && monProfil.role !== 'super_admin') {
     return <Navigate to="/" replace />;
@@ -444,8 +436,8 @@ export default function AdminPage() {
       {/* 4 KPIs */}
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-2xl bg-nuit p-4 text-white">
-          <p className="text-[11px] font-medium text-emerald-100">MRR estimé</p>
-          <p className="mt-1 text-lg font-extrabold tracking-tight">{chargement ? '…' : formaterFcfa(mrrEstime)}</p>
+          <p className="text-[11px] font-medium text-emerald-100">Total encaissé</p>
+          <p className="mt-1 text-lg font-extrabold tracking-tight">{chargement ? '…' : formaterFcfa(totalEncaisse)}</p>
         </div>
         <div className="card">
           <p className="text-[11px] font-medium text-slate-500">Total inscrits</p>
@@ -453,7 +445,7 @@ export default function AdminPage() {
         </div>
         <div className="card border-cobalt/30 bg-emerald-50/40">
           <p className="text-[11px] font-medium text-cobalt">Abonnés payants actifs</p>
-          <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : abonnesActifs.length}</p>
+          <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : abonnesPayantsClients.length}</p>
         </div>
         <div className="card border-amber-200 bg-amber-50/70">
           <p className="text-[11px] font-medium text-ambre">Paiements à valider</p>

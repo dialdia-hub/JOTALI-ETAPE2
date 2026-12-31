@@ -70,15 +70,20 @@ export default function DocumentsPage() {
       )}
 
       <div className="mb-4 grid grid-cols-4 gap-1 rounded-xl border border-bordure p-1">
-        {(['Tous', 'Devis', 'Facture', 'Recu'] as const).map((f) => (
+        {([
+          { valeur: 'Tous', label: 'Tous' },
+          { valeur: 'Devis', label: 'Devis' },
+          { valeur: 'Facture', label: 'Factures' },
+          { valeur: 'Recu', label: 'Reçus' },
+        ] as const).map((f) => (
           <button
-            key={f}
-            onClick={() => setFiltre(f)}
+            key={f.valeur}
+            onClick={() => setFiltre(f.valeur)}
             className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
-              filtre === f ? 'bg-nuit text-white' : 'text-slate-500'
+              filtre === f.valeur ? 'bg-nuit text-white' : 'text-slate-500'
             }`}
           >
-            {f === 'Tous' ? 'Tous' : f + 's'}
+            {f.label}
           </button>
         ))}
       </div>
