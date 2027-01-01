@@ -27,7 +27,7 @@ function nouveauDoc(type: Document['type_document']) {
 export default function DocumentFormPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { session, profile, bloqueEcriture } = useAuth();
+  const { session, profile, bloqueEcriture, rafraichirProfil } = useAuth();
   const { entreprise } = useEntreprise();
   const [clients, setClients] = useState<Client[]>([]);
   const [catalogue, setCatalogue] = useState<ArticleCatalogue[]>([]);
@@ -175,6 +175,9 @@ export default function DocumentFormPage() {
         setErreur("Échec de l'enregistrement. Vérissez les champs et réessayez.");
       }
       return;
+    }
+    if (valider) {
+      await rafraichirProfil();
     }
     navigate(`/documents/${res.data.id}`);
   }

@@ -14,7 +14,10 @@ export default function ClientsPage() {
   const [tel, setTel] = useState('');
   const [ville, setVille] = useState('');
   const [erreur, setErreur] = useState('');
+  const [succes, setSucces] = useState('');
   const [occupe, setOccupe] = useState(false);
+  const [clientASupprimer, setClientASupprimer] = useState<Client | null>(null);
+  const [suppressionId, setSuppressionId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!session?.user) return;
@@ -56,9 +59,70 @@ export default function ClientsPage() {
     setAjoutOuvert(false);
   }
 
-  async function supprimer(id: string) {
-    const { error } = await supabase.from('clients').delete().eq('id', id);
-    if (!error) setClients((c) => c.filter((cl) => cl.id !== id));
+  async function confirmerSuppression() {
+    if (!clientASupprimer || !session?.user) return;
+    const cible = clientASupprimer;
+    setErreur('');
+    setSucces('');
+    setSuppressionId(cible.id);
+
+    let supprime = false;
+
+    const { error: errRpc } = await supabase.rpc('supprimer_client_utilisateur', {
+      p_client_id: cible.id,
+    });
+
+    if (!errRpc) {
+      supprime = true;
+    } else if (
+      errRpc.code === 'PGRST202' ||
+      errRpc.message.includes('supprimer_client_utilisateur')
+    ) {
+      const { data, error } = await supabase
+        .from('clients')
+        .delete()
+        .eq('id', cible.id)
+        .eq('user_id', session.user.id)
+        .select('id');
+
+      if (error) {
+        setSuppressionId(null);
+        if (error.message.includes('verrouillé')) {
+          setErreur(
+            "Suppression bloquée par Supabase (client lié à un document validé). Exécutez le fichier SQL supabase/migrations/20270101_fix_suppression_clients_documents_quota.sql dans le SQL Editor.",
+          );
+        } else if (error.code === '23503') {
+          setErreur('Ce client est encore lié à des enregistrements existants et ne peut pas être supprimé.');
+        } else {
+          setErreur(`Échec de la suppression du client (${error.message}).`);
+        }
+        setClientASupprimer(null);
+        return;
+      }
+
+      if (data && data.length > 0) {
+        supprime = true;
+      }
+    } else {
+      setSuppressionId(null);
+      setErreur(errRpc.message || 'Échec de la suppression du client.');
+      setClientASupprimer(null);
+      return;
+    }
+
+    setSuppressionId(null);
+
+    if (!supprime) {
+      setErreur(
+        'Suppression bloquée par Supabase : exécutez le fichier SQL supabase/migrations/20270101_fix_suppression_clients_documents_quota.sql dans le SQL Editor de Supabase.',
+      );
+      setClientASupprimer(null);
+      return;
+    }
+
+    setClients((c) => c.filter((cl) => cl.id !== cible.id));
+    setClientASupprimer(null);
+    setSucces(`Client « ${cible.nom_client} » supprimé.`);
   }
 
   const resultats = clients.filter(
@@ -101,6 +165,13 @@ export default function ClientsPage() {
         </form>
       )}
 
+      {!ajoutOuvert && erreur && (
+        <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{erreur}</p>
+      )}
+      {succes && (
+        <p className="mb-4 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-700">{succes}</p>
+      )}
+
       <input
         className="input mb-4"
         placeholder="Rechercher un client…"
@@ -137,8 +208,14 @@ export default function ClientsPage() {
                 </a>
                 {!bloqueEcriture && (
                   <button
-                    onClick={() => supprimer(c.id)}
-                    className="rounded-lg border border-bordure p-2 text-red-600 hover:bg-red-50"
+                    type="button"
+                    onClick={() => {
+                      setErreur('');
+                      setSucces('');
+                      setClientASupprimer(c);
+                    }}
+                    disabled={suppressionId === c.id}
+                    className="rounded-lg border border-bordure p-2 text-red-600 hover:bg-red-50 disabled:opacity-50"
                     aria-label={`Supprimer ${c.nom_client}`}
                   >
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
@@ -148,6 +225,43 @@ export default function ClientsPage() {
             </li>
           ))}
         </ul>
+      )}
+
+      {clientASupprimer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titre-suppr-client"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <h2 id="titre-suppr-client" className="text-base font-bold text-nuit">
+              Supprimer ce client ?
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Voulez-vous vraiment supprimer <span className="font-semibold text-nuit">{clientASupprimer.nom_client}</span> ?
+              Ses documents existants seront conservés sans fiche client rattachée.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded-xl border border-bordure px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+                onClick={() => setClientASupprimer(null)}
+                disabled={Boolean(suppressionId)}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                onClick={confirmerSuppression}
+                disabled={Boolean(suppressionId)}
+              >
+                {suppressionId ? 'Suppression…' : 'Supprimer'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

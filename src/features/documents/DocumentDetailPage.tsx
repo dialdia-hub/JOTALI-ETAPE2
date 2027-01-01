@@ -22,7 +22,7 @@ import { genererEtTelechargerPdf, genererPdfBlob } from '../../lib/genererPdf';
 export default function DocumentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { session, profile, bloqueEcriture } = useAuth();
+  const { session, profile, bloqueEcriture, rafraichirProfil } = useAuth();
   const { entreprise } = useEntreprise();
   const [doc, setDoc] = useState<Document | null>(null);
   const [docOrigine, setDocOrigine] = useState<Pick<Document, 'id' | 'type_document' | 'numero_document' | 'montant_total' | 'montant_paye' | 'reste_a_payer'> | null>(null);
@@ -38,6 +38,7 @@ export default function DocumentDetailPage() {
   const [modaleEncaissement, setModaleEncaissement] = useState(false);
   const [pdfPret, setPdfPret] = useState<{ blob: Blob; filename: string; file: File } | null>(null);
   const [lienWaSecours, setLienWaSecours] = useState<string | null>(null);
+  const [modaleSuppression, setModaleSuppression] = useState(false);
 
   const estBusiness = profile?.plan_abonnement === 'Business';
 
@@ -296,7 +297,11 @@ export default function DocumentDetailPage() {
       else setErreur('Échec de la mise à jour. Réessayez.');
       return;
     }
+    const etaitBrouillon = doc.statut === 'Brouillon';
     setDoc(data as Document);
+    if (etaitBrouillon && statut !== 'Brouillon') {
+      await rafraichirProfil();
+    }
   }
 
   async function convertirDevis(cible: 'Facture' | 'Recu') {
@@ -373,13 +378,67 @@ export default function DocumentDetailPage() {
     }
 
     setOccupe(false);
+    await rafraichirProfil();
     navigate(`/documents/${nouveauDoc.id}`);
   }
 
   async function supprimer() {
-    if (!doc) return;
-    const { error } = await supabase.from('documents').delete().eq('id', doc.id);
-    if (!error) navigate('/documents');
+    if (!doc || !session?.user) return;
+    setOccupe(true);
+    setErreur('');
+    setSucces('');
+    let supprime = false;
+
+    const { error: errRpc } = await supabase.rpc('supprimer_document_utilisateur', {
+      p_document_id: doc.id,
+    });
+
+    if (!errRpc) {
+      supprime = true;
+    } else if (
+      errRpc.code === 'PGRST202' ||
+      errRpc.message.includes('supprimer_document_utilisateur')
+    ) {
+      const { data, error } = await supabase
+        .from('documents')
+        .delete()
+        .eq('id', doc.id)
+        .eq('user_id', session.user.id)
+        .select('id');
+
+      if (error) {
+        setOccupe(false);
+        setModaleSuppression(false);
+        setErreur(
+          error.code === '23503'
+            ? 'Ce document est encore lié à un autre enregistrement et ne peut pas être supprimé.'
+            : `Impossible de supprimer ce document (${error.message}).`,
+        );
+        return;
+      }
+
+      if (data && data.length > 0) {
+        supprime = true;
+      }
+    } else {
+      setOccupe(false);
+      setModaleSuppression(false);
+      setErreur(errRpc.message || 'Impossible de supprimer ce document.');
+      return;
+    }
+
+    setOccupe(false);
+    setModaleSuppression(false);
+
+    if (!supprime) {
+      setErreur(
+        'Suppression bloquée par Supabase : exécutez le fichier SQL supabase/migrations/20270101_fix_suppression_clients_documents_quota.sql dans le SQL Editor de Supabase.',
+      );
+      return;
+    }
+
+    await rafraichirProfil();
+    navigate('/documents');
   }
 
   async function telechargerPdf() {
@@ -543,7 +602,7 @@ export default function DocumentDetailPage() {
             </button>
             <button
               className="w-full py-2 text-sm font-semibold text-red-600 hover:underline"
-              onClick={supprimer}
+              onClick={() => setModaleSuppression(true)}
               disabled={occupe}
             >
               Supprimer le brouillon
@@ -630,6 +689,17 @@ export default function DocumentDetailPage() {
             Annuler le document
           </button>
         )}
+
+        {!estBrouillon && !bloqueEcriture && (
+          <button
+            type="button"
+            className="w-full py-2 text-sm font-semibold text-red-600 hover:underline"
+            onClick={() => setModaleSuppression(true)}
+            disabled={occupe}
+          >
+            Supprimer le document
+          </button>
+        )}
       </div>
 
       {/* Historique des versements reçus */}
@@ -681,6 +751,49 @@ export default function DocumentDetailPage() {
             mentionJotali={mentionJotali}
             afficherCachet={estBusiness}
           />
+        </div>
+      )}
+
+      {modaleSuppression && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titre-suppr-doc-detail"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <h2 id="titre-suppr-doc-detail" className="text-base font-bold text-nuit">
+              {estBrouillon ? 'Supprimer ce brouillon ?' : 'Supprimer ce document ?'}
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Voulez-vous vraiment supprimer{' '}
+              <span className="font-semibold text-nuit">{doc.numero_document || 'ce brouillon'}</span> ?
+              Cette action est définitive{!estBrouillon ? ' (les paiements et relances associés seront aussi retirés).' : '.'}
+            </p>
+            {!estBrouillon && profile?.plan_abonnement === 'Gratuit' && (
+              <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-ambre">
+                Plan Gratuit : supprimer un document validé ne remet pas votre compteur à zéro (il reste comptabilisé dans vos 5 documents gratuits).
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded-xl border border-bordure px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+                onClick={() => setModaleSuppression(false)}
+                disabled={occupe}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                onClick={supprimer}
+                disabled={occupe}
+              >
+                {occupe ? 'Suppression…' : 'Supprimer'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
