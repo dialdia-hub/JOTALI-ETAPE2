@@ -23,8 +23,8 @@ export function hexVersRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export function genererCodePublic(longueur = 6): string {
-  const chars = '0123456789abcdefghijklmnopqrstuvwxyz';
+export function genererCodePublic(longueur = 4): string {
+  const chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const bytes = new Uint8Array(longueur);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(bytes);
@@ -38,7 +38,7 @@ export function genererCodePublic(longueur = 6): string {
   return code;
 }
 
-export const URL_PRODUCTION = 'https://vercel.app';
+export const URL_PRODUCTION = 'https://jotali.vercel.app';
 
 export function lienPublicDocument(codePublic: string): string {
   const baseEnv = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim().replace(/\/+$/, '');

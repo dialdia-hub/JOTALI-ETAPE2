@@ -155,17 +155,21 @@ export default function DocumentFormPage() {
     if (id) {
       res = await supabase.from('documents').update(payload).eq('id', id).eq('user_id', session.user.id).select().single();
     } else {
-      res = await supabase
-        .from('documents')
-        .insert({ ...payload, user_id: session.user.id, code_public: genererCodePublic(6) })
-        .select()
-        .single();
+      for (let essai = 0; essai < 5; essai++) {
+        res = await supabase
+          .from('documents')
+          .insert({ ...payload, user_id: session.user.id, code_public: genererCodePublic() })
+          .select()
+          .single();
+        if (!res.error || res.error.code !== '23505') break;
+      }
     }
     setOccupe(false);
-    if (res.error) {
-      if (res.error.message.includes('Limite de 5')) {
+    if (!res || res.error) {
+      const msg = res?.error?.message || '';
+      if (msg.includes('Limite de 5')) {
         setErreur('Limite de 5 documents gratuits à vie atteinte. Passez au plan Pro.');
-      } else if (res.error.message.includes('verrouillé')) {
+      } else if (msg.includes('verrouillé')) {
         setErreur('Ce document est validé et verrouillé : son contenu ne peut plus changer.');
       } else {
         setErreur("Échec de l'enregistrement. Vérissez les champs et réessayez.");

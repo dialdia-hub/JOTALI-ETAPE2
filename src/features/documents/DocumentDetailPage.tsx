@@ -306,27 +306,34 @@ export default function DocumentDetailPage() {
     setSucces('');
 
     const aujourdhui = new Date().toISOString().slice(0, 10);
-    const { data: nouveau, error: errInsert } = await supabase
-      .from('documents')
-      .insert({
-        user_id: session.user.id,
-        client_id: doc.client_id,
-        document_origine_id: doc.id,
-        code_public: genererCodePublic(6),
-        type_document: cible,
-        modele_pdf: doc.modele_pdf,
-        statut: 'Envoye',
-        date_emission: aujourdhui,
-        date_echeance: doc.date_echeance,
-        lignes_items: doc.lignes_items,
-        sous_total_ht: doc.sous_total_ht,
-        montant_tva: doc.montant_tva,
-        montant_total: doc.montant_total,
-        montant_paye: 0,
-        notes_client: doc.notes_client,
-      })
-      .select()
-      .single();
+    let nouveau = null;
+    let errInsert = null;
+    for (let essai = 0; essai < 5; essai++) {
+      const res = await supabase
+        .from('documents')
+        .insert({
+          user_id: session.user.id,
+          client_id: doc.client_id,
+          document_origine_id: doc.id,
+          code_public: genererCodePublic(),
+          type_document: cible,
+          modele_pdf: doc.modele_pdf,
+          statut: 'Envoye',
+          date_emission: aujourdhui,
+          date_echeance: doc.date_echeance,
+          lignes_items: doc.lignes_items,
+          sous_total_ht: doc.sous_total_ht,
+          montant_tva: doc.montant_tva,
+          montant_total: doc.montant_total,
+          montant_paye: 0,
+          notes_client: doc.notes_client,
+        })
+        .select()
+        .single();
+      nouveau = res.data;
+      errInsert = res.error;
+      if (!errInsert || errInsert.code !== '23505') break;
+    }
 
     if (errInsert || !nouveau) {
       setOccupe(false);

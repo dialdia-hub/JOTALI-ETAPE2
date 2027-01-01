@@ -101,32 +101,37 @@ export default function EncaissementModal({
         `Mode : ${libelleModePaiement(modePaiement)}${refTexte}`,
       ].join('\n');
 
-      const { data: recuCree } = await supabase
-        .from('documents')
-        .insert({
-          user_id: userId,
-          client_id: doc.client_id,
-          document_origine_id: doc.id,
-          code_public: genererCodePublic(6),
-          type_document: 'Recu',
-          modele_pdf: doc.modele_pdf,
-          statut: 'Paye',
-          date_emission: datePaiement,
-          lignes_items: [
-            {
-              designation: `Encaissement — Facture ${numeroFacture} (${libelleModePaiement(modePaiement)})`,
-              quantite: 1,
-              prix_unitaire: valeur,
-            },
-          ],
-          sous_total_ht: valeur,
-          montant_tva: 0,
-          montant_total: valeur,
-          montant_paye: valeur,
-          notes_client: resumeReglement,
-        })
-        .select('id')
-        .single();
+      let recuCree: { id: string } | null = null;
+      for (let essai = 0; essai < 5; essai++) {
+        const resRecu = await supabase
+          .from('documents')
+          .insert({
+            user_id: userId,
+            client_id: doc.client_id,
+            document_origine_id: doc.id,
+            code_public: genererCodePublic(),
+            type_document: 'Recu',
+            modele_pdf: doc.modele_pdf,
+            statut: 'Paye',
+            date_emission: datePaiement,
+            lignes_items: [
+              {
+                designation: `Encaissement — Facture ${numeroFacture} (${libelleModePaiement(modePaiement)})`,
+                quantite: 1,
+                prix_unitaire: valeur,
+              },
+            ],
+            sous_total_ht: valeur,
+            montant_tva: 0,
+            montant_total: valeur,
+            montant_paye: valeur,
+            notes_client: resumeReglement,
+          })
+          .select('id')
+          .single();
+        recuCree = resRecu.data as { id: string } | null;
+        if (!resRecu.error || resRecu.error.code !== '23505') break;
+      }
 
       if (recuCree?.id) {
         recuAutoId = recuCree.id as string;
