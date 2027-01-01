@@ -17,7 +17,7 @@ import type { Client, Document, DocumentAvecClient, Encaissement } from '../../l
 import DocumentPdf from './DocumentPdf';
 import EncaissementModal from './EncaissementModal';
 import BandeauAbonnement from '../abonnement/BandeauAbonnement';
-import { genererEtTelechargerPdf } from '../../lib/genererPdf';
+import { genererEtTelechargerPdf, genererPdfBlob } from '../../lib/genererPdf';
 
 export default function DocumentDetailPage() {
   const { id } = useParams();
@@ -36,6 +36,8 @@ export default function DocumentDetailPage() {
   const [succes, setSucces] = useState('');
   const [apercuPdf, setApercuPdf] = useState(false);
   const [modaleEncaissement, setModaleEncaissement] = useState(false);
+  const [pdfPret, setPdfPret] = useState<{ blob: Blob; filename: string; file: File } | null>(null);
+  const [lienWaSecours, setLienWaSecours] = useState<string | null>(null);
 
   const estBusiness = profile?.plan_abonnement === 'Business';
 
@@ -96,19 +98,69 @@ export default function DocumentDetailPage() {
     chargerDocument();
   }, [chargerDocument]);
 
+  // Pré-génère le PDF dès le chargement d'un document validé pour que
+  // navigator.share() s'exécute sans délai dans le geste tactile (iOS/Android).
+  useEffect(() => {
+    if (!doc || doc.statut === 'Brouillon') {
+      setPdfPret(null);
+      return;
+    }
+    let annule = false;
+    const estGratuit = profile?.plan_abonnement === 'Gratuit';
+    genererPdfBlob({
+      document: doc,
+      entreprise,
+      client,
+      mentionJotali: estGratuit,
+      afficherCachet: estBusiness,
+    })
+      .then(({ blob, filename }) => {
+        if (annule) return;
+        const file = new File([blob], filename, { type: 'application/pdf' });
+        setPdfPret({ blob, filename, file });
+      })
+      .catch(() => {
+        if (!annule) setPdfPret(null);
+      });
+    return () => {
+      annule = true;
+    };
+  }, [doc, entreprise, client, profile?.plan_abonnement, estBusiness]);
+
   function lienPublic(): string {
     return doc?.code_public ? lienPublicDocument(doc.code_public) : '';
   }
 
-  function envoyerWhatsApp() {
-    if (!doc) return;
-    const message =
-      doc.type_document === 'Devis'
-        ? `Bonjour, voici votre devis ${doc.numero_document} d'un montant de ${formaterFcfa(doc.montant_total)}. Bonne journée !`
-        : doc.type_document === 'Facture'
-          ? `Bonjour, voici votre facture ${doc.numero_document} d'un montant de ${formaterFcfa(doc.montant_total)}. Merci de votre confiance.`
-          : `Bonjour, voici votre reçu ${doc.numero_document} d'un montant de ${formaterFcfa(doc.montant_total)}. Merci !`;
-    const url = `https://wa.me/${client?.tel_whatsapp || ''}?text=${encodeURIComponent(message + '\n\n' + lienPublic())}`;
+  function formatNombre(valeur: number | string | null | undefined): string {
+    return new Intl.NumberFormat('fr-FR')
+      .format(Math.max(Math.round(Number(valeur ?? 0)), 0))
+      .replace(/\u202f|\u00a0/g, ' ');
+  }
+
+  function libelleTypeDoc(): string {
+    if (!doc) return '';
+    return doc.type_document === 'Recu' ? 'Reçu' : doc.type_document;
+  }
+
+  function texteWhatsApp(): string {
+    if (!doc) return '';
+    const nomClient = client?.nom_client || 'client';
+    const typeLibelle = libelleTypeDoc();
+    const numero = doc.numero_document || '';
+    const total = formatNombre(doc.montant_total);
+    const resteDoc = formatNombre(doc.reste_a_payer);
+    const lien = lienPublic();
+    const nomEntreprise = entreprise?.nom_entreprise || 'JOTALI';
+    return `Bonjour ${nomClient}, voici votre ${typeLibelle} n° ${numero} d'un montant de ${total} FCFA (Reste à payer : ${resteDoc} FCFA). Vous pouvez aussi le consulter en ligne ici : ${lien} — Cordialement, ${nomEntreprise}.`;
+  }
+
+  function construireUrlWhatsApp(texte: string): string {
+    const telClientNettoye = (client?.tel_whatsapp || '').replace(/\D/g, '');
+    return `https://wa.me/${telClientNettoye}?text=${encodeURIComponent(texte)}`;
+  }
+
+  function ouvrirLienWhatsApp(texte: string) {
+    const url = construireUrlWhatsApp(texte);
     const a = window.document.createElement('a');
     a.href = url;
     a.target = '_blank';
@@ -116,6 +168,114 @@ export default function DocumentDetailPage() {
     window.document.body.appendChild(a);
     a.click();
     a.remove();
+  }
+
+  function envoyerWhatsApp() {
+    if (!doc) return;
+    ouvrirLienWhatsApp(texteWhatsApp());
+  }
+
+  function telechargerBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const a = window.document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    window.document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function copierPressePapier(texte: string) {
+    try {
+      navigator.clipboard?.writeText(texte).catch(() => {});
+    } catch {
+      // Ignorer si non disponible
+    }
+  }
+
+  async function envoyerPdfSurWhatsApp() {
+    if (!doc) return;
+    setErreur('');
+    setSucces('');
+    setLienWaSecours(null);
+
+    const texte = texteWhatsApp();
+    const typeLibelle = libelleTypeDoc();
+    const numero = doc.numero_document || '';
+    const nomEntreprise = entreprise?.nom_entreprise || 'JOTALI';
+    const titrePartage = `${typeLibelle} ${numero} - ${nomEntreprise}`.trim();
+
+    // Copie systématique du message (utile si WhatsApp ignore la légende sur Android/iOS)
+    copierPressePapier(texte);
+
+    // 1. Chemin synchrone prioritaire : le PDF est déjà en mémoire => geste tactile préservé
+    if (
+      pdfPret &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function'
+    ) {
+      const chargeAvecTexte: ShareData = {
+        files: [pdfPret.file],
+        title: titrePartage,
+        text: texte,
+      };
+      const chargeFichierSeul: ShareData = {
+        files: [pdfPret.file],
+        title: titrePartage,
+      };
+
+      const peutAvecTexte =
+        typeof navigator.canShare !== 'function' || navigator.canShare(chargeAvecTexte);
+      const peutFichierSeul =
+        typeof navigator.canShare === 'function' && navigator.canShare(chargeFichierSeul);
+
+      if (peutAvecTexte || peutFichierSeul) {
+        try {
+          await navigator.share(peutAvecTexte ? chargeAvecTexte : chargeFichierSeul);
+          if (!peutAvecTexte) {
+            setSucces('PDF partagé. Le message a été copié : collez-le dans WhatsApp si besoin.');
+          }
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+          // Continue vers le secours ci-dessous
+        }
+      }
+    }
+
+    // 2. Secours : télécharge le PDF (déjà prêt ou généré à la volée) + ouvre wa.me avec le même message
+    setOccupe(true);
+    try {
+      let resultat = pdfPret;
+      if (!resultat) {
+        const { blob, filename } = await genererPdfBlob({
+          document: doc,
+          entreprise,
+          client,
+          mentionJotali,
+          afficherCachet: estBusiness,
+        });
+        resultat = {
+          blob,
+          filename,
+          file: new File([blob], filename, { type: 'application/pdf' }),
+        };
+        setPdfPret(resultat);
+      }
+      telechargerBlob(resultat.blob, resultat.filename);
+
+      const urlWa = construireUrlWhatsApp(texte);
+      setLienWaSecours(urlWa);
+      ouvrirLienWhatsApp(texte);
+      setSucces('PDF téléchargé et message copié. Appuyez sur le lien ci-dessous si WhatsApp ne s’ouvre pas automatiquement.');
+    } catch {
+      setErreur('Impossible de générer le PDF. Réessayez.');
+    } finally {
+      setOccupe(false);
+    }
   }
 
   async function changerStatut(statut: Document['statut']) {
@@ -345,11 +505,23 @@ export default function DocumentDetailPage() {
       {succes && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-700">
           <span>{succes}</span>
-          {recuGenereId && (
-            <Link to={`/documents/${recuGenereId}`} className="font-bold text-cobalt underline">
-              Voir le reçu généré →
-            </Link>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {lienWaSecours && (
+              <a
+                href={lienWaSecours}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-[#15803D] underline"
+              >
+                Ouvrir WhatsApp →
+              </a>
+            )}
+            {recuGenereId && (
+              <Link to={`/documents/${recuGenereId}`} className="font-bold text-cobalt underline">
+                Voir le reçu généré →
+              </Link>
+            )}
+          </div>
         </div>
       )}
 
@@ -412,6 +584,24 @@ export default function DocumentDetailPage() {
 
         {!estBrouillon && (
           <>
+            <button
+              type="button"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-[#15803D] disabled:opacity-50"
+              onClick={envoyerPdfSurWhatsApp}
+              disabled={occupe}
+            >
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+                className="shrink-0"
+              >
+                <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38a9.86 9.86 0 0 0 4.79 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm0 18.15h-.01a8.2 8.2 0 0 1-4.18-1.15l-.3-.18-3.11.82.83-3.04-.2-.31a8.18 8.18 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24 2.2 0 4.27.86 5.82 2.42a8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.24 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.8-.23-.09-.39-.13-.56.12-.16.25-.64.81-.78.97-.15.17-.29.19-.54.06-.25-.12-1.05-.39-2-1.23-.74-.66-1.24-1.47-1.38-1.72-.15-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.16.04-.31-.02-.43-.06-.12-.56-1.35-.77-1.85-.2-.48-.41-.42-.56-.42h-.48c-.17 0-.44.06-.66.31-.23.25-.87.85-.87 2.07s.89 2.4 1.01 2.57c.13.16 1.75 2.67 4.24 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.08.15-1.18-.06-.1-.23-.16-.48-.29z" />
+              </svg>
+              <span>{occupe ? 'Génération…' : 'Envoyer le PDF sur WhatsApp'}</span>
+            </button>
             <button className="btn-primary" onClick={telechargerPdf} disabled={occupe}>
               {occupe ? 'Génération…' : 'Télécharger PDF'}
             </button>

@@ -38,8 +38,12 @@ export function genererCodePublic(longueur = 6): string {
   return code;
 }
 
+export const URL_PRODUCTION = 'https://vercel.app';
+
 export function lienPublicDocument(codePublic: string): string {
-  return `${window.location.origin}/d/${codePublic}`;
+  const baseEnv = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim().replace(/\/+$/, '');
+  const base = baseEnv || URL_PRODUCTION;
+  return `${base}/d/${codePublic}`;
 }
 
 export function formaterFcfa(montant: number | string | null | undefined): string {

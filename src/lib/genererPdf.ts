@@ -107,19 +107,22 @@ function dimensionsContenues(
 }
 
 function nomFichierPdf(doc: Document): string {
-  const base = (doc.numero_document || doc.type_document || 'document')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return `${base || 'document'}.pdf`;
+  const nettoyer = (valeur: string) =>
+    valeur
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  const type = nettoyer(doc.type_document || 'Document');
+  const numero = doc.numero_document ? nettoyer(doc.numero_document) : '';
+  return `${numero ? `${type}-${numero}` : type || 'document'}.pdf`;
 }
 
-export async function genererEtTelechargerPdf({
+export async function genererPdfBlob({
   document: doc,
   entreprise: ent,
   client,
   mentionJotali = false,
   afficherCachet = false,
-}: GenererPdfOptions): Promise<void> {
+}: GenererPdfOptions): Promise<{ blob: Blob; filename: string; pdf: jsPDF }> {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   const pageW = pdf.internal.pageSize.getWidth(); // 210
   const pageH = pdf.internal.pageSize.getHeight(); // 297
@@ -567,5 +570,12 @@ export async function genererEtTelechargerPdf({
     }
   }
 
-  pdf.save(nomFichierPdf(doc));
+  const filename = nomFichierPdf(doc);
+  const blob = pdf.output('blob');
+  return { blob, filename, pdf };
+}
+
+export async function genererEtTelechargerPdf(options: GenererPdfOptions): Promise<void> {
+  const { pdf, filename } = await genererPdfBlob(options);
+  pdf.save(filename);
 }
