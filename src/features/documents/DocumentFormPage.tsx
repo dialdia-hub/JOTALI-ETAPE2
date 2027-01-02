@@ -6,7 +6,6 @@ import { useEntreprise } from '../entreprise/EntrepriseContext';
 import { calculerLignes, formaterFcfa, genererCodePublic } from '../../lib/format';
 import type { ArticleCatalogue, Client, Document, LigneItem } from '../../lib/types';
 import BandeauAbonnement from '../abonnement/BandeauAbonnement';
-import BadgePlanBusiness from '../abonnement/BadgePlanBusiness';
 
 const MODELES = ['Classique', 'Moderne', 'Minimaliste', 'Luxe'] as const;
 
@@ -354,18 +353,15 @@ export default function DocumentFormPage() {
         <div className="card space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-sm font-medium text-nuit">Articles / Prestations</label>
-            {!verrouille &&
-              (estBusiness ? (
-                <button
-                  type="button"
-                  onClick={() => setCatalogueOuvert(true)}
-                  className="rounded-lg border border-cobalt/30 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-cobalt transition-colors hover:bg-emerald-100"
-                >
-                  + Depuis le catalogue
-                </button>
-              ) : (
-                <BadgePlanBusiness compact />
-              ))}
+            {!verrouille && estBusiness && (
+              <button
+                type="button"
+                onClick={() => setCatalogueOuvert(true)}
+                className="rounded-lg border border-cobalt/30 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-cobalt transition-colors hover:bg-emerald-100"
+              >
+                + Depuis le catalogue
+              </button>
+            )}
           </div>
           {lignes.map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_5rem_6rem_auto] items-center gap-2">
