@@ -38,6 +38,8 @@ export default function DocumentFormPage() {
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState('');
   const [charge, setCharge] = useState(!id);
+  const [numeroDocument, setNumeroDocument] = useState<string | null>(null);
+  const [montantPayeOriginal, setMontantPayeOriginal] = useState<number>(0);
 
   const estBusiness = profile?.plan_abonnement === 'Business';
 
@@ -73,6 +75,8 @@ export default function DocumentFormPage() {
         setErreur('Document introuvable.');
       } else {
         setType(data.type_document);
+        setNumeroDocument(data.numero_document || null);
+        setMontantPayeOriginal(Number(data.montant_paye) || 0);
         setForm({
           type_document: data.type_document,
           modele_pdf: data.modele_pdf,
@@ -95,7 +99,8 @@ export default function DocumentFormPage() {
   const sousTotal = calculerLignes(lignes);
   const tva = entreprise?.tva_active ? Math.round(sousTotal * 0.18) : 0;
   const total = sousTotal + tva;
-  const verrouille = bloqueEcriture || (!!id && form.statut !== 'Brouillon');
+  const estRectification = !!id && form.statut !== 'Brouillon' && form.statut !== 'Annule';
+  const verrouille = bloqueEcriture || (!!id && form.statut === 'Annule');
 
   function ajouterDepuisCatalogue(art: ArticleCatalogue) {
     const nouvelleLigne: LigneItem = {
@@ -136,10 +141,80 @@ export default function DocumentFormPage() {
       return;
     }
     setOccupe(true);
+
+    // Cas 1 : Rectification d'un document déjà validé (conserve numéro, lien public et quota)
+    if (estRectification && id) {
+      const nouveauMontantPaye =
+        type === 'Recu' ? total : Math.min(montantPayeOriginal, total);
+
+      const { error: errRpc } = await supabase.rpc('rectifier_document_utilisateur', {
+        p_document_id: id,
+        p_client_id: form.client_id,
+        p_date_emission: form.date_emission,
+        p_date_echeance: form.date_echeance || null,
+        p_modele_pdf: form.modele_pdf,
+        p_lignes_items: lignesPropres,
+        p_sous_total_ht: sousTotal,
+        p_montant_tva: tva,
+        p_montant_total: total,
+        p_montant_paye: nouveauMontantPaye,
+        p_notes_client: form.notes_client,
+      });
+
+      if (!errRpc) {
+        setOccupe(false);
+        navigate(`/documents/${id}`);
+        return;
+      }
+
+      if (
+        errRpc.code === 'PGRST202' ||
+        errRpc.message.includes('rectifier_document_utilisateur')
+      ) {
+        const { data: majData, error: errUpd } = await supabase
+          .from('documents')
+          .update({
+            client_id: form.client_id,
+            date_emission: form.date_emission,
+            date_echeance: form.date_echeance || null,
+            modele_pdf: form.modele_pdf,
+            lignes_items: lignesPropres,
+            sous_total_ht: sousTotal,
+            montant_tva: tva,
+            montant_total: total,
+            montant_paye: nouveauMontantPaye,
+            notes_client: form.notes_client,
+          })
+          .eq('id', id)
+          .eq('user_id', session.user.id)
+          .select('id');
+
+        setOccupe(false);
+        if (!errUpd && majData && majData.length > 0) {
+          navigate(`/documents/${id}`);
+          return;
+        }
+        if (errUpd?.message.includes('verrouillé')) {
+          setErreur(
+            'Modification bloquée en base : exécutez le Bloc 2 SQL dans Supabase pour autoriser la rectification.',
+          );
+        } else if (errUpd) {
+          setErreur(`Échec de la rectification (${errUpd.message}).`);
+        } else {
+          setErreur('Rectification refusée par la base (0 ligne modifiée).');
+        }
+        return;
+      }
+
+      setOccupe(false);
+      setErreur(errRpc.message || 'Échec de la rectification.');
+      return;
+    }
+
     const payload = {
       type_document: type,
       modele_pdf: form.modele_pdf,
-      statut: valider ? 'Envoye' : 'Brouillon',
+      statut: valider ? (type === 'Recu' ? 'Paye' : 'Envoye') : 'Brouillon',
       date_emission: form.date_emission,
       date_echeance: form.date_echeance || null,
       client_id: form.client_id,
@@ -170,9 +245,9 @@ export default function DocumentFormPage() {
       if (msg.includes('Limite de 5')) {
         setErreur('Limite de 5 documents gratuits à vie atteinte. Passez au plan Pro.');
       } else if (msg.includes('verrouillé')) {
-        setErreur('Ce document est validé et verrouillé : son contenu ne peut plus changer.');
+        setErreur('Ce document est validé et verrouillé : exécutez la mise à jour SQL de rectification dans Supabase.');
       } else {
-        setErreur("Échec de l'enregistrement. Vérissez les champs et réessayez.");
+        setErreur("Échec de l'enregistrement. Vérifiez les champs et réessayez.");
       }
       return;
     }
@@ -188,11 +263,23 @@ export default function DocumentFormPage() {
     <div className="mx-auto max-w-2xl px-4 pb-24 pt-6">
       <BandeauAbonnement />
 
-      <h1 className="mb-6 text-xl font-bold text-nuit">
-        {id ? 'Modifier le document' : 'Nouveau document'}
+      <h1 className="mb-4 text-xl font-bold text-nuit">
+        {estRectification
+          ? `Rectifier ${numeroDocument || 'le document'}`
+          : id
+            ? 'Modifier le document'
+            : 'Nouveau document'}
       </h1>
 
-      {!verrouille && (
+      {estRectification && (
+        <p className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-ambre">
+          Mode rectification : vos corrections mettent à jour ce document (n°{' '}
+          <span className="font-bold text-nuit">{numeroDocument || '—'}</span>) sans changer son
+          numéro ni son lien de partage, et sans consommer un nouveau document de votre forfait.
+        </p>
+      )}
+
+      {!verrouille && !estRectification && (
         <div className="mb-6 grid grid-cols-3 gap-1 rounded-xl border border-bordure p-1">
           {(['Devis', 'Facture', 'Recu'] as const).map((t) => (
             <button
@@ -207,7 +294,7 @@ export default function DocumentFormPage() {
                 type === t ? 'bg-nuit text-white' : 'text-slate-500'
               }`}
             >
-              {t}
+              {t === 'Recu' ? 'Reçu' : t}
             </button>
           ))}
         </div>
@@ -385,8 +472,22 @@ export default function DocumentFormPage() {
           <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
             {bloqueEcriture
               ? 'Votre compte est en lecture seule : la création et la modification de documents sont temporairement bloquées.'
-              : 'Ce document est validé : son contenu est verrouillé. Vous pouvez encore suivre son statut ci-dessous.'}
+              : 'Ce document est annulé et ne peut plus être modifié.'}
           </p>
+        ) : estRectification ? (
+          <div className="space-y-3">
+            <button type="submit" className="btn-primary" disabled={occupe}>
+              {occupe ? 'Enregistrement…' : 'Enregistrer les modifications'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={occupe}
+              onClick={() => navigate(`/documents/${id}`)}
+            >
+              Annuler
+            </button>
+          </div>
         ) : (
           <div className="space-y-3">
             <button type="submit" className="btn-secondary" disabled={occupe}>

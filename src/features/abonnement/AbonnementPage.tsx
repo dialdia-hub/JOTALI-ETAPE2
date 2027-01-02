@@ -175,6 +175,7 @@ export default function AbonnementPage() {
     } else {
       const { error } = await supabase.from('demandes_abonnement').insert({
         user_id: session.user.id,
+        whatsapp_abonne: profile?.whatsapp || '',
         plan_choisi: planChoisi,
         periodicite,
         montant_fcfa: montant,

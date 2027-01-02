@@ -681,6 +681,12 @@ export default function DocumentDetailPage() {
         )}
 
         {!estBrouillon && !estAnnule && !bloqueEcriture && (
+          <Link to={`/documents/${doc.id}/modifier`} className="btn-secondary block">
+            Modifier / Rectifier
+          </Link>
+        )}
+
+        {!estBrouillon && !estAnnule && !bloqueEcriture && (
           <button
             className="w-full py-2 text-sm font-semibold text-slate-500 hover:underline"
             onClick={() => changerStatut('Annule')}

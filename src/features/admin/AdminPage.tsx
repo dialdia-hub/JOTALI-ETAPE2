@@ -11,13 +11,40 @@ import {
   TARIFS_FCFA,
 } from '../../lib/abonnement';
 import { formatDateCourtFr, formatDateFr, formaterFcfa } from '../../lib/format';
-import type { DemandeAbonnement, ParametresPlateforme, Profile } from '../../lib/types';
+import type {
+  DemandeAbonnement,
+  ModeReglementAbonnement,
+  ParametresPlateforme,
+  Profile,
+} from '../../lib/types';
 
-type OngletAdmin = 'a_valider' | 'expirent_bientot' | 'expires' | 'actifs' | 'gratuits' | 'parametres';
+type OngletAdmin =
+  | 'a_valider'
+  | 'expirent_bientot'
+  | 'expires'
+  | 'actifs'
+  | 'gratuits'
+  | 'paiements'
+  | 'parametres';
 
 function tarifParDefaut(plan: Profile['plan_abonnement'], jours: 30 | 365): string {
   if (plan === 'Gratuit') return '0';
   return String(TARIFS_FCFA[plan][jours === 365 ? 'Annuel' : 'Mensuel']);
+}
+
+function tarifPourDuree(plan: Profile['plan_abonnement'], jours: number): string {
+  if (plan === 'Gratuit') return '0';
+  const periodicite = jours >= 300 ? 'Annuel' : 'Mensuel';
+  return String(TARIFS_FCFA[plan][periodicite]);
+}
+
+function estStatutValidee(statut: string | null | undefined): boolean {
+  if (!statut) return false;
+  return statut
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') === 'validee';
 }
 
 export default function AdminPage() {
@@ -46,15 +73,20 @@ export default function AdminPage() {
   const [motifRefus, setMotifRefus] = useState('');
   const [profilAProlonger, setProfilAProlonger] = useState<Profile | null>(null);
   const [joursProlongation, setJoursProlongation] = useState('30');
+  const [montantEncaisseProlongation, setMontantEncaisseProlongation] = useState('5000');
+  const [modeReglementProlongation, setModeReglementProlongation] =
+    useState<ModeReglementAbonnement>('Wave');
   const [profilAChangerForfait, setProfilAChangerForfait] = useState<Profile | null>(null);
   const [planSelectionne, setPlanSelectionne] = useState<Profile['plan_abonnement']>('Pro');
   const [dureeForfait, setDureeForfait] = useState<30 | 365>(30);
   const [montantEncaisseForfait, setMontantEncaisseForfait] = useState('5000');
+  const [modeReglementForfait, setModeReglementForfait] =
+    useState<ModeReglementAbonnement>('Wave');
   const [profilResetMdp, setProfilResetMdp] = useState<Profile | null>(null);
 
-  const charger = useCallback(async () => {
+  const charger = useCallback(async (conserverErreur = false) => {
     if (monProfil?.role !== 'super_admin') return;
-    setErreur('');
+    if (!conserverErreur) setErreur('');
 
     // ISOLATION STRICTE : uniquement profiles, demandes_abonnement et parametres_plateforme
     const [resProfiles, resDemandes, resParams] = await Promise.all([
@@ -64,11 +96,17 @@ export default function AdminPage() {
     ]);
 
     if (resProfiles.error || resDemandes.error) {
-      setErreur('Erreur lors du chargement des données d’administration. Vérifiez vos droits Super-Admin.');
+      const details = [resProfiles.error?.message, resDemandes.error?.message].filter(Boolean).join(' · ');
+      const message = `Erreur de chargement admin : ${details || 'vérifiez vos droits Super-Admin.'}`;
+      setErreur((prev) => (conserverErreur && prev ? `${prev} | ${message}` : message));
     }
 
-    setProfiles((resProfiles.data as Profile[]) || []);
-    setDemandes((resDemandes.data as DemandeAbonnement[]) || []);
+    if (!resProfiles.error && resProfiles.data) {
+      setProfiles(resProfiles.data as Profile[]);
+    }
+    if (!resDemandes.error && resDemandes.data) {
+      setDemandes(resDemandes.data as DemandeAbonnement[]);
+    }
 
     const p = (resParams.data as ParametresPlateforme | null) ?? null;
     setParams(p);
@@ -84,6 +122,7 @@ export default function AdminPage() {
       });
     }
     setChargement(false);
+    return resDemandes.error ? null : ((resDemandes.data as DemandeAbonnement[] | null) ?? []);
   }, [monProfil?.role]);
 
   useEffect(() => {
@@ -154,22 +193,72 @@ export default function AdminPage() {
     [abonnesActifs],
   );
 
-  // Paiements validés hors comptes super_admin
-  const demandesValideesClients = useMemo(
-    () =>
-      demandes.filter(
-        (d) => d.statut === 'Validee' && profilsParId.get(d.user_id)?.role !== 'super_admin',
-      ),
-    [demandes, profilsParId],
+  // Toutes les demandes validées (clients + saisies manuelles admin)
+  const demandesValideesToutes = useMemo(
+    () => demandes.filter((d) => estStatutValidee(d.statut)),
+    [demandes],
   );
 
-  // Total réellement encaissé en FCFA (demandes validées hors comptes super_admin)
-  const totalEncaisse = useMemo(() => {
-    return demandesValideesClients.reduce(
-      (sum, d) => sum + Math.round(Number(d.montant_fcfa || 0)),
-      0,
-    );
-  }, [demandesValideesClients]);
+  const maintenant = useMemo(() => new Date(), []);
+  const moisCourant = maintenant.getMonth();
+  const anneeCourante = maintenant.getFullYear();
+  const prefixeMoisLocal = `${anneeCourante}-${String(moisCourant + 1).padStart(2, '0')}`;
+  const prefixeAnnee = String(anneeCourante);
+  const libelleMoisCourant = useMemo(
+    () =>
+      maintenant.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
+    [maintenant],
+  );
+
+  // Cumul du mois en cours, de l'année en cours, et cumul global de secours si décalage de date
+  const {
+    totalMensuelEncaisse,
+    nbPaiementsMois,
+    totalAnnuelEncaisse,
+    nbPaiementsAnnee,
+    totalGlobalEncaisse,
+  } = useMemo(() => {
+    let mensuel = 0;
+    let countMois = 0;
+    let annuel = 0;
+    let countAnnee = 0;
+    let global = 0;
+
+    for (const d of demandesValideesToutes) {
+      const montant = Math.round(Number(d.montant_fcfa || 0));
+      global += montant;
+
+      const brut = String(d.created_at || '');
+      const datePaiement = new Date(brut);
+      const valideDate = !Number.isNaN(datePaiement.getTime());
+
+      const memeMois =
+        brut.startsWith(prefixeMoisLocal) ||
+        (valideDate &&
+          datePaiement.getFullYear() === anneeCourante &&
+          datePaiement.getMonth() === moisCourant);
+      const memeAnnee =
+        brut.startsWith(prefixeAnnee) ||
+        (valideDate && datePaiement.getFullYear() === anneeCourante);
+
+      if (memeMois) {
+        mensuel += montant;
+        countMois += 1;
+      }
+      if (memeAnnee) {
+        annuel += montant;
+        countAnnee += 1;
+      }
+    }
+
+    return {
+      totalMensuelEncaisse: mensuel,
+      nbPaiementsMois: countMois,
+      totalAnnuelEncaisse: annuel,
+      nbPaiementsAnnee: countAnnee,
+      totalGlobalEncaisse: global,
+    };
+  }, [demandesValideesToutes, prefixeMoisLocal, prefixeAnnee, anneeCourante, moisCourant]);
 
   if (monProfil && monProfil.role !== 'super_admin') {
     return <Navigate to="/" replace />;
@@ -191,7 +280,10 @@ export default function AdminPage() {
       );
       return;
     }
-    setSucces(`Demande validée pour +${profilsParId.get(demande.user_id)?.whatsapp || ''}.`);
+    const cibleProfil = profilsParId.get(demande.user_id);
+    setSucces(
+      `Demande validée pour +${cibleProfil?.whatsapp || ''} · ${formaterFcfa(demande.montant_fcfa)} ajouté au Total encaissé.`,
+    );
     await Promise.all([charger(), rafraichirProfil()]);
   }
 
@@ -219,6 +311,75 @@ export default function AdminPage() {
     await charger();
   }
 
+  async function enregistrerPaiementAdmin(paramsPaiement: {
+    userId: string;
+    whatsapp: string;
+    planChoisi: 'Pro' | 'Business';
+    periodicite: 'Mensuel' | 'Annuel';
+    montant: number;
+    modeReglement: ModeReglementAbonnement;
+  }): Promise<
+    | { ok: true; demande: DemandeAbonnement; reference: string }
+    | { ok: false; erreur: string }
+  > {
+    const referenceAuto = `ADMIN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const { data: inseree, error: errInsert } = await supabase
+      .from('demandes_abonnement')
+      .insert({
+        user_id: paramsPaiement.userId,
+        whatsapp_abonne: paramsPaiement.whatsapp,
+        plan_choisi: paramsPaiement.planChoisi,
+        periodicite: paramsPaiement.periodicite,
+        montant_fcfa: paramsPaiement.montant,
+        mode_reglement: paramsPaiement.modeReglement,
+        reference_transaction: referenceAuto,
+        statut: 'Validee',
+      })
+      .select('*')
+      .maybeSingle();
+
+    if (errInsert) {
+      const code = errInsert.code ? ` [${errInsert.code}]` : '';
+      const detail = errInsert.details ? ` (${errInsert.details})` : '';
+      return {
+        ok: false,
+        erreur: `${errInsert.message}${code}${detail}`,
+      };
+    }
+
+    if (!inseree) {
+      return {
+        ok: false,
+        erreur:
+          'Aucune ligne retournée après insertion (vérifiez les politiques RLS INSERT et SELECT Super-Admin sur demandes_abonnement).',
+      };
+    }
+
+    let finale = inseree as DemandeAbonnement;
+
+    // Si un déclencheur SQL force le statut à En_attente à l'insertion, on le passe immédiatement à Validee
+    if (!estStatutValidee(finale.statut)) {
+      const { data: maj, error: errMaj } = await supabase
+        .from('demandes_abonnement')
+        .update({ statut: 'Validee', motif_refus: null })
+        .eq('id', finale.id)
+        .select('*')
+        .maybeSingle();
+
+      if (errMaj || !maj || !estStatutValidee((maj as DemandeAbonnement).statut)) {
+        return {
+          ok: false,
+          erreur: errMaj
+            ? `Paiement créé avec le statut « ${finale.statut} », mais passage en Validee refusé : ${errMaj.message}`
+            : `Paiement créé avec le statut « ${finale.statut} » (vérifiez la politique UPDATE ou un trigger SQL sur demandes_abonnement).`,
+        };
+      }
+      finale = maj as DemandeAbonnement;
+    }
+
+    return { ok: true, demande: finale, reference: referenceAuto };
+  }
+
   async function confirmerProlongation(e: FormEvent) {
     e.preventDefault();
     if (!profilAProlonger) return;
@@ -228,6 +389,15 @@ export default function AdminPage() {
       return;
     }
 
+    const montantNettoye = Number(montantEncaisseProlongation.replace(/\s+/g, '').replace(',', '.'));
+    const montant = Math.round(montantNettoye);
+    if (!Number.isFinite(montant) || montant < 0) {
+      setErreur('Veuillez entrer un montant encaissé valide (0 ou plus).');
+      return;
+    }
+
+    const planFinal =
+      profilAProlonger.plan_abonnement === 'Gratuit' ? 'Pro' : profilAProlonger.plan_abonnement;
     const today = aujourdhuiIso();
     const base =
       profilAProlonger.date_fin_abonnement && profilAProlonger.date_fin_abonnement > today
@@ -243,37 +413,84 @@ export default function AdminPage() {
       .update({
         date_fin_abonnement: nouvelleFin,
         statut_compte: 'Actif',
-        plan_abonnement: profilAProlonger.plan_abonnement === 'Gratuit' ? 'Pro' : profilAProlonger.plan_abonnement,
+        plan_abonnement: planFinal,
       })
       .eq('id', profilAProlonger.id)
       .select('*')
       .maybeSingle();
-    setOccupeId(null);
+
     if (error || !profilMaj) {
+      setOccupeId(null);
       setErreur(
         error
           ? `Impossible de prolonger cet abonnement : ${error.message}`
           : 'Mise à jour refusée (vérifiez la politique RLS Super-Admin sur profiles).',
       );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    setProfiles((prev) => prev.map((item) => (item.id === profilMaj.id ? (profilMaj as Profile) : item)));
+
+    setProfiles((prev) =>
+      prev.map((item) => (item.id === profilMaj.id ? (profilMaj as Profile) : item)),
+    );
+
+    let messagePaiement = '';
+    if (montant > 0) {
+      const resPaiement = await enregistrerPaiementAdmin({
+        userId: profilAProlonger.id,
+        whatsapp: (profilMaj as Profile).whatsapp || profilAProlonger.whatsapp,
+        planChoisi: planFinal,
+        periodicite: jours >= 300 ? 'Annuel' : 'Mensuel',
+        montant,
+        modeReglement: modeReglementProlongation,
+      });
+
+      if (!resPaiement.ok) {
+        setOccupeId(null);
+        setProfilAProlonger(null);
+        setErreur(
+          `Abonnement prolongé, mais l’enregistrement du paiement (${formaterFcfa(montant)}) a échoué : ${resPaiement.erreur}`,
+        );
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        await Promise.all([charger(true), rafraichirProfil()]);
+        return;
+      }
+
+      setDemandes((prev) => [resPaiement.demande, ...prev.filter((d) => d.id !== resPaiement.demande.id)]);
+      messagePaiement = ` · ${formaterFcfa(montant)} encaissé (${modeReglementProlongation}, ${resPaiement.reference})`;
+      const [listeDemandes] = await Promise.all([charger(true), rafraichirProfil()]);
+      if (listeDemandes && !listeDemandes.some((d) => d.id === resPaiement.demande.id)) {
+        setDemandes((prev) =>
+          prev.some((d) => d.id === resPaiement.demande.id) ? prev : [resPaiement.demande, ...prev],
+        );
+        setOccupeId(null);
+        setProfilAProlonger(null);
+        setErreur(
+          'Paiement inséré, mais la lecture globale (SELECT) sur demandes_abonnement ne le retourne pas : vérifiez la politique RLS SELECT Super-Admin.',
+        );
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    } else {
+      await Promise.all([charger(true), rafraichirProfil()]);
+    }
+
+    setOccupeId(null);
     setProfilAProlonger(null);
     setJoursProlongation('30');
-    setSucces(`Compte prolongé de +${jours} jours (fin : ${formatDateFr(nouvelleFin)}).`);
-    await Promise.all([charger(), rafraichirProfil()]);
+    setSucces(`Compte prolongé de +${jours} jours (fin : ${formatDateFr(nouvelleFin)})${messagePaiement}.`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function confirmerChangementForfait(e: FormEvent) {
     e.preventDefault();
     if (!profilAChangerForfait) return;
 
-    const estSuperAdminCible = profilAChangerForfait.role === 'super_admin';
-    const estPayantHorsAdmin = planSelectionne !== 'Gratuit' && !estSuperAdminCible;
+    const estPayant = planSelectionne !== 'Gratuit';
     const montantNettoye = Number(montantEncaisseForfait.replace(/\s+/g, '').replace(',', '.'));
-    const montant = estPayantHorsAdmin ? Math.round(montantNettoye) : 0;
+    const montant = estPayant ? Math.round(montantNettoye) : 0;
 
-    if (estPayantHorsAdmin && (!Number.isFinite(montant) || montant < 0)) {
+    if (estPayant && (!Number.isFinite(montant) || montant < 0)) {
       setErreur('Veuillez entrer un montant encaissé valide (0 ou plus).');
       return;
     }
@@ -302,6 +519,7 @@ export default function AdminPage() {
           ? `Impossible de mettre à jour le forfait : ${error.message}`
           : 'Mise à jour refusée (vérifiez la politique RLS Super-Admin sur profiles).',
       );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -310,34 +528,44 @@ export default function AdminPage() {
     );
 
     let messagePaiement = '';
-    if (estPayantHorsAdmin && montant > 0) {
-      const referenceAuto = `ADMIN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-      const { data: nouvelleDemande, error: errDemande } = await supabase
-        .from('demandes_abonnement')
-        .insert({
-          user_id: profilAChangerForfait.id,
-          plan_choisi: planSelectionne,
-          periodicite: dureeForfait === 365 ? 'Annuel' : 'Mensuel',
-          montant_fcfa: montant,
-          mode_reglement: 'Wave',
-          reference_transaction: referenceAuto,
-          statut: 'Validee',
-        })
-        .select('*')
-        .maybeSingle();
-      if (errDemande || !nouvelleDemande) {
+    if (estPayant && montant > 0) {
+      const resPaiement = await enregistrerPaiementAdmin({
+        userId: profilAChangerForfait.id,
+        whatsapp: (profilMaj as Profile).whatsapp || profilAChangerForfait.whatsapp,
+        planChoisi: planSelectionne,
+        periodicite: dureeForfait === 365 ? 'Annuel' : 'Mensuel',
+        montant,
+        modeReglement: modeReglementForfait,
+      });
+
+      if (!resPaiement.ok) {
         setOccupeId(null);
         setProfilAChangerForfait(null);
         setErreur(
-          `Forfait mis à jour, mais l’enregistrement du paiement (${formaterFcfa(montant)}) a échoué : ${errDemande?.message || 'insertion refusée par la base (vérifiez la politique RLS sur demandes_abonnement)'}`,
+          `Forfait mis à jour, mais l’enregistrement du paiement (${formaterFcfa(montant)}) a échoué : ${resPaiement.erreur}`,
         );
-        await Promise.all([charger(), rafraichirProfil()]);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        await Promise.all([charger(true), rafraichirProfil()]);
         return;
       }
-      setDemandes((prev) => [nouvelleDemande as DemandeAbonnement, ...prev]);
-      messagePaiement = ` · ${formaterFcfa(montant)} encaissé (${referenceAuto})`;
-    } else if (estSuperAdminCible && planSelectionne !== 'Gratuit') {
-      messagePaiement = ' (compte Super-Admin : non comptabilisé dans les KPIs clients)';
+
+      setDemandes((prev) => [resPaiement.demande, ...prev.filter((d) => d.id !== resPaiement.demande.id)]);
+      messagePaiement = ` · ${formaterFcfa(montant)} encaissé (${modeReglementForfait}, ${resPaiement.reference})`;
+      const [listeDemandes] = await Promise.all([charger(true), rafraichirProfil()]);
+      if (listeDemandes && !listeDemandes.some((d) => d.id === resPaiement.demande.id)) {
+        setDemandes((prev) =>
+          prev.some((d) => d.id === resPaiement.demande.id) ? prev : [resPaiement.demande, ...prev],
+        );
+        setOccupeId(null);
+        setProfilAChangerForfait(null);
+        setErreur(
+          'Paiement inséré, mais la lecture globale (SELECT) sur demandes_abonnement ne le retourne pas : vérifiez la politique RLS SELECT Super-Admin.',
+        );
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    } else {
+      await Promise.all([charger(true), rafraichirProfil()]);
     }
 
     setOccupeId(null);
@@ -348,7 +576,7 @@ export default function AdminPage() {
         ? `Forfait ${planSelectionne} activé pour +${whatsapp} jusqu’au ${formatDateFr(nouvelleFin)}${messagePaiement}.`
         : `Compte +${whatsapp} passé au forfait Gratuit (actif sans expiration).`,
     );
-    await Promise.all([charger(), rafraichirProfil()]);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function basculerSuspension(p: Profile) {
@@ -458,8 +686,11 @@ export default function AdminPage() {
             type="button"
             disabled={occupe}
             onClick={() => {
+              const planCible = p.plan_abonnement === 'Gratuit' ? 'Pro' : p.plan_abonnement;
               setProfilAProlonger(p);
               setJoursProlongation('30');
+              setMontantEncaisseProlongation(tarifPourDuree(planCible, 30));
+              setModeReglementProlongation('Wave');
             }}
             className="rounded-xl bg-cobalt px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-cobalt-dark disabled:opacity-50"
           >
@@ -474,6 +705,7 @@ export default function AdminPage() {
               setPlanSelectionne(planInitial);
               setDureeForfait(30);
               setMontantEncaisseForfait(tarifParDefaut(planInitial, 30));
+              setModeReglementForfait('Wave');
             }}
             className="rounded-xl border border-cobalt/40 bg-emerald-50 px-3 py-2 text-xs font-semibold text-cobalt transition-colors hover:bg-emerald-100 disabled:opacity-50"
           >
@@ -516,26 +748,44 @@ export default function AdminPage() {
         </span>
       </div>
 
-      {/* 4 KPIs */}
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* KPIs Revenus : Mensuel + Annuel cumulé */}
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-2xl bg-nuit p-4 text-white">
-          <p className="text-[11px] font-medium text-emerald-100">Total encaissé</p>
-          <p className="mt-1 text-lg font-extrabold tracking-tight">{chargement ? '…' : formaterFcfa(totalEncaisse)}</p>
-          <p className="mt-0.5 text-[10px] text-emerald-200/80">
-            {demandesValideesClients.length} paiement{demandesValideesClients.length > 1 ? 's' : ''} validé{demandesValideesClients.length > 1 ? 's' : ''}
+          <p className="text-[11px] font-medium text-emerald-100">Total mensuel encaissé</p>
+          <p className="mt-1 text-2xl font-extrabold tracking-tight">
+            {chargement ? '…' : formaterFcfa(totalMensuelEncaisse)}
+          </p>
+          <p className="mt-0.5 text-[11px] capitalize text-emerald-200/85">
+            {libelleMoisCourant} · {nbPaiementsMois} paiement{nbPaiementsMois > 1 ? 's' : ''}
           </p>
         </div>
-        <div className="card">
+        <div className="rounded-2xl bg-cobalt p-4 text-white">
+          <p className="text-[11px] font-medium text-emerald-50">Total annuel cumulé encaissé</p>
+          <p className="mt-1 text-2xl font-extrabold tracking-tight">
+            {chargement ? '…' : formaterFcfa(totalAnnuelEncaisse)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-emerald-100/90">
+            Cumul {anneeCourante} · {nbPaiementsAnnee} paiement{nbPaiementsAnnee > 1 ? 's' : ''}
+            {totalGlobalEncaisse !== totalAnnuelEncaisse && (
+              <> · Total historique : {formaterFcfa(totalGlobalEncaisse)}</>
+            )}
+          </p>
+        </div>
+      </div>
+
+      {/* 3 KPIs Abonnés */}
+      <div className="mb-5 grid grid-cols-3 gap-2.5 sm:gap-3">
+        <div className="card p-3.5 sm:p-4">
           <p className="text-[11px] font-medium text-slate-500">Total inscrits</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : profiles.length}</p>
         </div>
-        <div className="card border-cobalt/30 bg-emerald-50/40">
-          <p className="text-[11px] font-medium text-cobalt">Abonnés payants actifs</p>
+        <div className="card border-cobalt/30 bg-emerald-50/40 p-3.5 sm:p-4">
+          <p className="text-[11px] font-medium text-cobalt">Payants actifs</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : abonnesPayantsClients.length}</p>
           <p className="mt-0.5 text-[10px] text-slate-500">Hors super-admin</p>
         </div>
-        <div className="card border-amber-200 bg-amber-50/70">
-          <p className="text-[11px] font-medium text-ambre">Paiements à valider</p>
+        <div className="card border-amber-200 bg-amber-50/70 p-3.5 sm:p-4">
+          <p className="text-[11px] font-medium text-ambre">À valider</p>
           <p className="mt-1 text-lg font-extrabold text-nuit">{chargement ? '…' : demandesEnAttente.length}</p>
           <p className="mt-0.5 text-[10px] text-slate-500">En attente</p>
         </div>
@@ -563,6 +813,7 @@ export default function AdminPage() {
             { id: 'expires', label: `Expirés / impayés (${abonnesExpiresOuImpayes.length})` },
             { id: 'actifs', label: `Actifs (${abonnesActifs.length})` },
             { id: 'gratuits', label: `Gratuits (${abonnesGratuits.length})` },
+            { id: 'paiements', label: `Paiements (${demandesValideesToutes.length})` },
             { id: 'parametres', label: 'Paramètres' },
           ] as const
         ).map((t) => (
@@ -677,6 +928,50 @@ export default function AdminPage() {
             abonnesGratuits.filter(correspondRecherche).map(renderCarteProfil)
           )}
         </ul>
+      ) : onglet === 'paiements' ? (
+        (() => {
+          const filtrees = demandesValideesToutes.filter((d) =>
+            correspondRecherche(profilsParId.get(d.user_id)),
+          );
+          if (filtrees.length === 0) {
+            return (
+              <div className="card text-center text-sm text-slate-500">
+                Aucun paiement validé enregistré pour le moment.
+              </div>
+            );
+          }
+          return (
+            <ul className="space-y-3">
+              {filtrees.map((d) => {
+                const p = profilsParId.get(d.user_id);
+                const estAdmin = p?.role === 'super_admin';
+                return (
+                  <li key={d.id} className="card flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-nuit">+{p?.whatsapp || 'Numéro inconnu'}</p>
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-cobalt">
+                          {d.plan_choisi} · {d.periodicite}
+                        </span>
+                        {estAdmin && (
+                          <span className="rounded-full bg-nuit px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Admin
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {d.mode_reglement} · Réf. {d.reference_transaction} · {formatDateCourtFr(d.created_at)}
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-base font-extrabold text-cobalt">
+                      +{formaterFcfa(d.montant_fcfa)}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          );
+        })()
       ) : (
         <form onSubmit={sauvegarderParametres} className="card space-y-5">
           <div>
@@ -818,7 +1113,7 @@ export default function AdminPage() {
           role="dialog"
           aria-modal="true"
         >
-          <form onSubmit={confirmerProlongation} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-4">
+          <form onSubmit={confirmerProlongation} className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
             <h2 className="text-lg font-bold text-nuit">Prolonger l’abonnement</h2>
             <p className="text-sm text-slate-600">
               Abonné : <span className="font-bold text-nuit">+{profilAProlonger.whatsapp}</span> ({profilAProlonger.plan_abonnement})
@@ -832,9 +1127,53 @@ export default function AdminPage() {
                 min={1}
                 step={1}
                 value={joursProlongation}
-                onChange={(e) => setJoursProlongation(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setJoursProlongation(val);
+                  const n = Number(val);
+                  const planCible =
+                    profilAProlonger.plan_abonnement === 'Gratuit' ? 'Pro' : profilAProlonger.plan_abonnement;
+                  if (Number.isFinite(n) && n > 0) {
+                    setMontantEncaisseProlongation(tarifPourDuree(planCible, n));
+                  }
+                }}
                 required
               />
+            </div>
+            <div>
+              <label className="label" htmlFor="montant-prol">Montant encaissé (FCFA)</label>
+              <input
+                id="montant-prol"
+                className="input"
+                type="number"
+                min={0}
+                step={1}
+                value={montantEncaisseProlongation}
+                onChange={(e) => setMontantEncaisseProlongation(e.target.value)}
+                required
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Mettez <span className="font-semibold text-nuit">0</span> si offert / test. Sinon ce montant s’ajoute immédiatement au Total encaissé.
+              </p>
+            </div>
+            <div>
+              <label className="label">Mode de règlement</label>
+              <div className="grid grid-cols-3 gap-2">
+                {(['Wave', 'Orange Money', 'Virement'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setModeReglementProlongation(mode)}
+                    className={`rounded-xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                      modeReglementProlongation === mode
+                        ? 'border-cobalt bg-emerald-50 text-cobalt'
+                        : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="flex gap-2">
               <button
@@ -849,7 +1188,7 @@ export default function AdminPage() {
                 disabled={occupeId === profilAProlonger.id}
                 className="btn-primary flex-1"
               >
-                Prolonger
+                {occupeId === profilAProlonger.id ? 'Validation…' : 'Prolonger'}
               </button>
             </div>
           </form>
@@ -937,25 +1276,38 @@ export default function AdminPage() {
                   </label>
                   <input
                     id="montant-encaisse-forfait"
-                    className="input disabled:bg-slate-50 disabled:text-slate-400"
+                    className="input"
                     type="number"
                     min={0}
                     step={1}
                     value={montantEncaisseForfait}
                     onChange={(e) => setMontantEncaisseForfait(e.target.value)}
-                    disabled={profilAChangerForfait.role === 'super_admin'}
-                    required={profilAChangerForfait.role !== 'super_admin'}
+                    required
                   />
-                  {profilAChangerForfait.role === 'super_admin' ? (
-                    <p className="mt-1 text-[11px] text-ambre">
-                      Compte Super-Admin : aucun paiement n’est enregistré dans le Total encaissé.
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Mettez <span className="font-semibold text-nuit">0</span> si offert. Si supérieur à 0,
-                      un paiement validé sera ajouté au Total encaissé (réf. ADMIN-…, Wave).
-                    </p>
-                  )}
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Mettez <span className="font-semibold text-nuit">0</span> si offert / test. Si supérieur à 0,
+                    un paiement validé sera immédiatement ajouté au Total encaissé (réf. ADMIN-…).
+                  </p>
+                </div>
+
+                <div>
+                  <label className="label">Mode de règlement</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['Wave', 'Orange Money', 'Virement'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setModeReglementForfait(mode)}
+                        className={`rounded-xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                          modeReglementForfait === mode
+                            ? 'border-cobalt bg-emerald-50 text-cobalt'
+                            : 'border-bordure bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <p className="rounded-xl bg-emerald-50/70 px-3 py-2 text-xs text-nuit">

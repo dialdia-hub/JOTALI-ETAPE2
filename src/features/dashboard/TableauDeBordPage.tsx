@@ -20,15 +20,16 @@ export default function TableauDeBordPage() {
   const { session, profile, bloqueEcriture } = useAuth();
   const { entreprise } = useEntreprise();
   const [docs, setDocs] = useState<DocumentAvecClient[]>([]);
-  const [encaissementsMois, setEncaissementsMois] = useState<Encaissement[]>([]);
+  const [tousEncaissements, setTousEncaissements] = useState<Encaissement[]>([]);
   const [relances, setRelances] = useState<Relance[]>([]);
   const [modeles, setModeles] = useState<ParametresPlateforme | null>(null);
   const [chargement, setChargement] = useState(true);
+  const [erreur, setErreur] = useState('');
   const [docRelance, setDocRelance] = useState<DocumentAvecClient | null>(null);
 
   const charger = useCallback(async () => {
     if (!session?.user) return;
-    const { debut, fin } = bornesMoisCourant();
+    setErreur('');
 
     const [resDocs, resEnc, resRel, resParams] = await Promise.all([
       supabase
@@ -39,9 +40,7 @@ export default function TableauDeBordPage() {
       supabase
         .from('encaissements')
         .select('*')
-        .eq('user_id', session.user.id)
-        .gte('date_paiement', debut)
-        .lte('date_paiement', fin),
+        .eq('user_id', session.user.id),
       supabase
         .from('relances')
         .select('*')
@@ -50,8 +49,13 @@ export default function TableauDeBordPage() {
       supabase.from('parametres_plateforme').select('*').limit(1).maybeSingle(),
     ]);
 
+    if (resDocs.error || resEnc.error) {
+      const details = [resDocs.error?.message, resEnc.error?.message].filter(Boolean).join(' · ');
+      setErreur(`Erreur de chargement des montants : ${details}`);
+    }
+
     setDocs((resDocs.data as DocumentAvecClient[]) || []);
-    setEncaissementsMois((resEnc.data as Encaissement[]) || []);
+    setTousEncaissements((resEnc.data as Encaissement[]) || []);
     setRelances((resRel.data as Relance[]) || []);
     setModeles((resParams.data as ParametresPlateforme) || null);
     setChargement(false);
@@ -61,10 +65,48 @@ export default function TableauDeBordPage() {
     charger();
   }, [charger]);
 
-  const encaisseCeMois = useMemo(
-    () => encaissementsMois.reduce((sum, e) => sum + Math.round(Number(e.montant || 0)), 0),
-    [encaissementsMois],
-  );
+  const { debut: debutMois, fin: finMois } = useMemo(() => bornesMoisCourant(), []);
+
+  // Cumul exact du mois : versements réels + reçus/documents payés sans ligne d'encaissement
+  // (évite tout double comptage avec les reçus auto générés par le plan Business via recu_auto_id)
+  const { encaisseCeMois, nbPaiementsMois } = useMemo(() => {
+    const encaisseParDoc = new Map<string, number>();
+    const recuAutoIds = new Set<string>();
+    let total = 0;
+    let count = 0;
+
+    for (const e of tousEncaissements) {
+      const montant = Math.round(Number(e.montant || 0));
+      encaisseParDoc.set(e.document_id, (encaisseParDoc.get(e.document_id) || 0) + montant);
+      if (e.recu_auto_id) recuAutoIds.add(e.recu_auto_id);
+
+      const dateP = (e.date_paiement || '').slice(0, 10);
+      if (dateP >= debutMois && dateP <= finMois) {
+        total += montant;
+        count += 1;
+      }
+    }
+
+    for (const d of docs) {
+      if (d.type_document === 'Devis' || d.statut === 'Brouillon' || d.statut === 'Annule') continue;
+      if (recuAutoIds.has(d.id)) continue;
+      const dateE = (d.date_emission || '').slice(0, 10);
+      if (dateE < debutMois || dateE > finMois) continue;
+
+      const payeDoc =
+        d.statut === 'Paye' || d.type_document === 'Recu'
+          ? Math.max(Math.round(Number(d.montant_paye || 0)), Math.round(Number(d.montant_total || 0)))
+          : Math.round(Number(d.montant_paye || 0));
+      const dejaCouvert = encaisseParDoc.get(d.id) || 0;
+      const resteNonCouvert = Math.max(payeDoc - dejaCouvert, 0);
+      if (resteNonCouvert > 0) {
+        total += resteNonCouvert;
+        count += 1;
+      }
+    }
+
+    return { encaisseCeMois: total, nbPaiementsMois: count };
+  }, [tousEncaissements, docs, debutMois, finMois]);
 
   const devisConvertisIds = useMemo(() => {
     const ids = new Set<string>();
@@ -146,6 +188,8 @@ export default function TableauDeBordPage() {
         )}
       </div>
 
+      {erreur && <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{erreur}</p>}
+
       {/* 3 cartes KPIs */}
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-2xl bg-nuit p-4 text-white">
@@ -154,7 +198,7 @@ export default function TableauDeBordPage() {
             {chargement ? '…' : formaterFcfa(encaisseCeMois)}
           </p>
           <p className="mt-1 text-[11px] text-emerald-200/80">
-            {encaissementsMois.length} versement{encaissementsMois.length > 1 ? 's' : ''} réel{encaissementsMois.length > 1 ? 's' : ''}
+            {nbPaiementsMois} paiement{nbPaiementsMois > 1 ? 's' : ''} enregistré{nbPaiementsMois > 1 ? 's' : ''}
           </p>
         </div>
 

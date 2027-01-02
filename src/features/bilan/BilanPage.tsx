@@ -21,8 +21,9 @@ export default function BilanPage() {
     `${maintenant.getFullYear()}-${String(maintenant.getMonth() + 1).padStart(2, '0')}`,
   );
   const [docs, setDocs] = useState<DocumentAvecClient[]>([]);
-  const [encaissements, setEncaissements] = useState<Encaissement[]>([]);
+  const [tousEncaissements, setTousEncaissements] = useState<Encaissement[]>([]);
   const [chargement, setChargement] = useState(true);
+  const [erreur, setErreur] = useState('');
 
   const estBusiness = profile?.plan_abonnement === 'Business';
 
@@ -32,6 +33,7 @@ export default function BilanPage() {
       return;
     }
     setChargement(true);
+    setErreur('');
     const { debut, fin } = bornesMois(mois);
     const [resDocs, resEnc] = await Promise.all([
       supabase
@@ -45,19 +47,33 @@ export default function BilanPage() {
         .from('encaissements')
         .select('*')
         .eq('user_id', session.user.id)
-        .gte('date_paiement', debut)
-        .lte('date_paiement', fin)
         .order('date_paiement', { ascending: false }),
     ]);
 
+    if (resDocs.error || resEnc.error) {
+      const details = [resDocs.error?.message, resEnc.error?.message].filter(Boolean).join(' · ');
+      setErreur(`Erreur de chargement du bilan : ${details}`);
+    }
+
     setDocs((resDocs.data as DocumentAvecClient[]) || []);
-    setEncaissements((resEnc.data as Encaissement[]) || []);
+    setTousEncaissements((resEnc.data as Encaissement[]) || []);
     setChargement(false);
   }, [session?.user?.id, estBusiness, mois]);
 
   useEffect(() => {
     charger();
   }, [charger]);
+
+  const { debut: debutMois, fin: finMois } = useMemo(() => bornesMois(mois), [mois]);
+
+  const encaissements = useMemo(
+    () =>
+      tousEncaissements.filter((e) => {
+        const dp = (e.date_paiement || '').slice(0, 10);
+        return dp >= debutMois && dp <= finMois;
+      }),
+    [tousEncaissements, debutMois, finMois],
+  );
 
   const docsValides = useMemo(
     () => docs.filter((d) => d.statut !== 'Brouillon' && d.statut !== 'Annule'),
@@ -72,10 +88,31 @@ export default function BilanPage() {
     [docsValides],
   );
 
-  const totalEncaisse = useMemo(
-    () => encaissements.reduce((sum, e) => sum + Math.round(Number(e.montant || 0)), 0),
-    [encaissements],
-  );
+  const totalEncaisse = useMemo(() => {
+    const encaisseParDoc = new Map<string, number>();
+    const recuAutoIds = new Set<string>();
+    for (const e of tousEncaissements) {
+      encaisseParDoc.set(
+        e.document_id,
+        (encaisseParDoc.get(e.document_id) || 0) + Math.round(Number(e.montant || 0)),
+      );
+      if (e.recu_auto_id) recuAutoIds.add(e.recu_auto_id);
+    }
+
+    let total = encaissements.reduce((sum, e) => sum + Math.round(Number(e.montant || 0)), 0);
+
+    for (const d of docsValides) {
+      if (d.type_document === 'Devis' || recuAutoIds.has(d.id)) continue;
+      const payeDoc =
+        d.statut === 'Paye' || d.type_document === 'Recu'
+          ? Math.max(Math.round(Number(d.montant_paye || 0)), Math.round(Number(d.montant_total || 0)))
+          : Math.round(Number(d.montant_paye || 0));
+      const dejaCouvert = encaisseParDoc.get(d.id) || 0;
+      total += Math.max(payeDoc - dejaCouvert, 0);
+    }
+
+    return total;
+  }, [tousEncaissements, encaissements, docsValides]);
 
   const resteAEncaisser = useMemo(
     () =>
@@ -210,6 +247,8 @@ export default function BilanPage() {
         <p className="text-center text-sm text-slate-500">Chargement…</p>
       ) : (
         <div className="space-y-5">
+          {erreur && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{erreur}</p>}
+
           {/* 3 KPIs mensuels */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl bg-nuit p-4 text-white">
