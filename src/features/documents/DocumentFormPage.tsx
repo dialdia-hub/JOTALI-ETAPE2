@@ -210,6 +210,18 @@ export default function DocumentFormPage() {
       return;
     }
 
+    const lignesSanitizees = lignesPropres.map((l) => ({
+      designation: l.designation.trim(),
+      quantite: Number.isFinite(Number(l.quantite)) && Number(l.quantite) > 0 ? Number(l.quantite) : 1,
+      prix_unitaire:
+        Number.isFinite(Number(l.prix_unitaire)) && Number(l.prix_unitaire) >= 0
+          ? Math.round(Number(l.prix_unitaire))
+          : 0,
+    }));
+    const sousTotalNet = Math.round(calculerLignes(lignesSanitizees));
+    const tvaNet = entreprise?.tva_active ? Math.round(sousTotalNet * 0.18) : 0;
+    const totalNet = sousTotalNet + tvaNet;
+
     const payload = {
       type_document: type,
       modele_pdf: form.modele_pdf,
@@ -217,11 +229,11 @@ export default function DocumentFormPage() {
       date_emission: form.date_emission,
       date_echeance: form.date_echeance || null,
       client_id: form.client_id,
-      lignes_items: lignesPropres,
-      sous_total_ht: sousTotal,
-      montant_tva: tva,
-      montant_total: total,
-      montant_paye: valider && type === 'Recu' ? total : Number(form.montant_paye) || 0,
+      lignes_items: lignesSanitizees,
+      sous_total_ht: sousTotalNet,
+      montant_tva: tvaNet,
+      montant_total: totalNet,
+      montant_paye: valider && type === 'Recu' ? totalNet : Math.max(0, Math.round(Number(form.montant_paye) || 0)),
       notes_client: form.notes_client,
     };
 
@@ -241,12 +253,18 @@ export default function DocumentFormPage() {
     setOccupe(false);
     if (!res || res.error) {
       const msg = res?.error?.message || '';
+      const code = res?.error?.code ? ` [${res.error.code}]` : '';
+      const details = res?.error?.details ? ` (${res.error.details})` : '';
       if (msg.includes('Limite de 5')) {
         setErreur('Limite de 5 documents gratuits à vie atteinte. Passez au plan Pro.');
       } else if (msg.includes('verrouillé')) {
         setErreur('Ce document est validé et verrouillé : exécutez la mise à jour SQL de rectification dans Supabase.');
       } else {
-        setErreur("Échec de l'enregistrement. Vérifiez les champs et réessayez.");
+        setErreur(
+          msg
+            ? `Échec de l'enregistrement : ${msg}${code}${details}`
+            : "Échec de l'enregistrement. Vérifiez les champs et réessayez.",
+        );
       }
       return;
     }
